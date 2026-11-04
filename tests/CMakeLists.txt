@@ -430,6 +430,27 @@ gtest_discover_tests(server_receiver_tests)
 
 
 # ============================================================
+# Handoff Mechanism & Logging Tests
+# ============================================================
+
+add_executable(handoff_logging_tests
+    server/handoff_logging_tests.cpp
+)
+
+target_link_libraries(handoff_logging_tests
+    PRIVATE
+        hegadb_server
+        hegadb_server_transport
+        GTest::gtest
+)
+
+add_test(
+    NAME handoff_logging_tests
+    COMMAND handoff_logging_tests
+)
+
+
+# ============================================================
 # DDL protocol tests (encoder + client -> gRPC -> server)
 # ============================================================
 

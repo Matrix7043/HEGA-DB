@@ -4,6 +4,7 @@
 #include <hegadb/catalog/TableSchema.h>
 #include <hegadb/crypto/OpenFHEContext.h>
 #include <hegadb/server/storage/StorageManager.h>
+#include <hegadb/server/handoff/DefaultHandoffPolicy.h>
 #include <gtest/gtest.h>
 
 using namespace hegadb::server;
@@ -55,9 +56,11 @@ protected:
         );
 
         // Create receiver
+        auto policy = std::make_unique<handoff::DefaultHandoffPolicy>();
         receiver_ = std::make_unique<ExecuteQueryReceiver>(
             catalog_,
-            executor_
+            executor_,
+            std::move(policy)
         );
 
         // Generate keypair for encrypting parameters

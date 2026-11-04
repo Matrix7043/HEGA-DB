@@ -17,7 +17,7 @@ namespace {
      * carry several columns × several segments, so the default 4 MiB receive
      * limit is easily exceeded.  Match the server's 64 MiB send limit.
      */
-    constexpr int MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+    constexpr int MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
 } // namespace
 
 GrpcClient::GrpcClient(std::string const& address)

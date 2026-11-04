@@ -1,4 +1,6 @@
 #include <hegadb/server/operators/TableScanOperator.h>
+#include <hegadb/server/metrics/MetricsUpdater.h>
+#include <hegadb/server/metrics/ComponentLogger.h>
 
 namespace hegadb::server::operators {
 
@@ -13,6 +15,8 @@ void TableScanOperator::open(execution::ExecutionContext& context) {
 }
 
 std::optional<execution::ExecutionBatch> TableScanOperator::next() {
+    auto logger = metrics::ComponentLogger::get("storage");
+    
     if (!table_) {
         return std::nullopt;
     }
@@ -21,6 +25,11 @@ std::optional<execution::ExecutionBatch> TableScanOperator::next() {
     if (!storage_batch) {
         return std::nullopt;
     }
+
+    // Start timing storage I/O with row count
+    metrics::StorageTimer timer(storage_batch->row_count);
+    
+    logger->debug("TableScanOperator: fetched batch with {} rows", storage_batch->row_count);
 
     // Convert storage batch to execution batch
     execution::ExecutionBatch exec_batch;

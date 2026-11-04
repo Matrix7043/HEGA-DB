@@ -34,6 +34,9 @@ public:
      */
     KeyManager const& getKeyManager() const override;
 
+    // Generate rotation keys on the active context (called by server)
+    void generateRotationKeys();
+
     // Get default key directory
     static std::string getDefaultKeyDirectory();
 

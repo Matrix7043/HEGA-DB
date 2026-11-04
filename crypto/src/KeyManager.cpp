@@ -66,6 +66,32 @@ void KeyManager::generateEvaluationKeys()
     ckksContext->EvalRotateKeyGen(ckksPrivateKey_, indexList);
 }
 
+void KeyManager::generateRotationKeys()
+{
+    if (!keysGenerated_ || !bfvPrivateKey_) {
+        throw std::runtime_error("Keys must be generated or loaded before rotation keys");
+    }
+
+    auto bfvContext = context_.getBFVContext();
+    if (!bfvContext) {
+        return;
+    }
+
+    std::vector<int32_t> indexList;
+    int32_t ringDim = static_cast<int32_t>(bfvContext->GetRingDimension());
+    for (int32_t i = 1; i <= 8; ++i) {
+        indexList.push_back(i);
+        indexList.push_back(-i);
+    }
+    for (int32_t s = 16; s < ringDim / 2; s *= 2) {
+        indexList.push_back(s);
+        indexList.push_back(-s);
+    }
+
+    bfvContext->EvalRotateKeyGen(bfvPrivateKey_, indexList);
+    std::cout << "  BFV compact rotation keys generated (" << indexList.size() << " keys)\n";
+}
+
 lbcrypto::PublicKey<lbcrypto::DCRTPoly> KeyManager::getBFVPublicKey() const
 {
     if (!bfvPublicKeyAvailable_) {

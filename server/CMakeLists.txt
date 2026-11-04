@@ -56,6 +56,15 @@ add_library(hegadb_server
     src/storage/TableManifest.cpp
     src/storage/SegmentWriter.cpp
     src/storage/SegmentReader.cpp
+
+    # Metrics subsystem
+    src/metrics/ServerMetricsRegistry.cpp
+    src/metrics/MetricsUpdater.cpp
+    src/metrics/ComponentLogger.cpp
+
+    # Handoff subsystem
+    src/handoff/HandoffPolicy.cpp
+    src/handoff/HandoffContextBuilder.cpp
 )
 
 # ============================================================

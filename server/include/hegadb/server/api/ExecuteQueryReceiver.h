@@ -3,6 +3,7 @@
 
 #include <hegadb/catalog/Catalog.h>
 #include <hegadb/server/execution/QueryExecutor.h>
+#include <hegadb/server/handoff/HandoffPolicy.h>
 
 #include "common.pb.h"
 #include "query.pb.h"
@@ -16,7 +17,8 @@ class ExecuteQueryReceiver {
 public:
     explicit ExecuteQueryReceiver(
         std::shared_ptr<catalog::Catalog const> catalog,
-        std::shared_ptr<QueryExecutor> executor
+        std::shared_ptr<QueryExecutor> executor,
+        std::unique_ptr<handoff::HandoffPolicy> policy
     );
 
     protocol::QueryResponse executeQuery(
@@ -54,9 +56,15 @@ private:
         std::string const& error_message
     ) const;
 
+    void handleClientSideExecution(
+        protocol::ExecuteQuery const& request,
+        BatchWriter writer
+    );
+
 private:
     std::shared_ptr<catalog::Catalog const> catalog_;
     std::shared_ptr<QueryExecutor> executor_;
+    std::unique_ptr<handoff::HandoffPolicy> policy_;
 
     // Protocol version constraints
     static constexpr uint32_t SUPPORTED_MAJOR_VERSION = 1;

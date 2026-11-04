@@ -10,6 +10,7 @@
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
 #include <hegadb/server/execution/QueryExecutor.h>
 #include <hegadb/server/storage/StorageManager.h>
+#include <hegadb/server/handoff/DefaultHandoffPolicy.h>
 #include <hegadb/client/SQLParser.h>
 #include <hegadb/client/ast/SelectStmt.h>
 #include <hegadb/client/semantic/SemanticValidator.h>
@@ -67,7 +68,8 @@ int main()
         server::storage::StorageManager::createFileStorage(data_dir, catalog_dir)};
 
     auto executor = std::make_shared<server::QueryExecutor>(catalog, storage, crypto_context);
-    auto receiver = std::make_shared<server::ExecuteQueryReceiver>(catalog, executor);
+    auto policy = std::make_unique<server::handoff::DefaultHandoffPolicy>();
+    auto receiver = std::make_shared<server::ExecuteQueryReceiver>(catalog, executor, std::move(policy));
 
     auto server = std::make_unique<transport::grpc::GrpcServer>("127.0.0.1:0");
     server->setRequestHandler(

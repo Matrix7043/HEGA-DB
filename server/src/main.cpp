@@ -9,6 +9,9 @@
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
 #include <hegadb/server/execution/QueryExecutor.h>
 #include <hegadb/server/storage/StorageManager.h>
+#include <hegadb/server/metrics/ComponentLogger.h>
+#include <hegadb/server/metrics/MetricsUpdater.h>
+#include <hegadb/server/handoff/DefaultHandoffPolicy.h>
 #include <hegadb/transport/ServerTransport.h>
 #include <hegadb/transport/ServerTransportFactory.h>
 #include <hegadb/transport/grpc/GrpcServer.h>
@@ -25,6 +28,9 @@ int main(int argc, char** argv)
     logging_config.console_enabled = true;
     logging_config.level = spdlog::level::info;
     hegadb::logging::initialize(logging_config);
+
+    // Configure component loggers for metrics and handoff subsystems
+    hegadb::server::metrics::ComponentLogger::applyConfig(logging_config);
 
     std::string server_address = "0.0.0.0:50051";
 
@@ -62,6 +68,7 @@ int main(int argc, char** argv)
     try {
         if (std::filesystem::exists(keys_dir)) {
             auto server_encryption = std::make_shared<hegadb::crypto::CompositeEncryption>(keys_dir);
+            server_encryption->generateRotationKeys();
             crypto_context->setBFVContext(server_encryption->getContext().getBFVContext());
             crypto_context->setCKKSContext(server_encryption->getContext().getCKKSContext());
             hegadb::logging::info("Crypto context and evaluation keys loaded from: {}", keys_dir);
@@ -120,8 +127,18 @@ int main(int argc, char** argv)
     auto executor = std::make_shared<hegadb::server::QueryExecutor>(
         catalog, storage, crypto_context);
 
+    // Create handoff policy (DefaultHandoffPolicy always returns ExecuteOnServer)
+    auto handoff_policy = std::make_unique<hegadb::server::handoff::DefaultHandoffPolicy>();
+
     auto receiver = std::make_shared<hegadb::server::ExecuteQueryReceiver>(
-        catalog, executor);
+        catalog, executor, std::move(handoff_policy));
+
+    // ----------------------------------------------------------------
+    // Start system metrics poller (every 5 seconds)
+    // ----------------------------------------------------------------
+    hegadb::server::metrics::SystemMetricsPoller metrics_poller(std::chrono::seconds(5));
+    metrics_poller.start();
+    hegadb::logging::info("System metrics poller started");
 
     // ----------------------------------------------------------------
     // gRPC transport
@@ -141,6 +158,10 @@ int main(int argc, char** argv)
     hegadb::logging::info("HEGA-DB Server ready.");
 
     server->wait();
+
+    // Stop metrics poller on shutdown
+    metrics_poller.stop();
+    hegadb::logging::info("System metrics poller stopped");
 
     return 0;
 }

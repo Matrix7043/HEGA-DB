@@ -166,6 +166,13 @@ message PublicKeys {
   bytes ckks_key = 2;
 }
 
+// Client capabilities and resource hints
+message ClientHints {
+  uint32 available_threads       = 1;
+  uint64 available_memory_bytes  = 2;
+  double cpu_utilization_pct     = 3;
+}
+
 // Top-level request message sent from client to server.
 message ExecuteQuery {
   ProtocolVersion             protocol_version = 1;
@@ -177,4 +184,7 @@ message ExecuteQuery {
   // Desired result mode.  When left as RESULT_MODE_UNSPECIFIED the server
   // defaults to RESULT_MODE_ROWS_AND_MASK.
   ResultMode result_mode = 6;
+  
+  // Client resource hints for execution handoff decisions
+  ClientHints client_hints = 7;
 }

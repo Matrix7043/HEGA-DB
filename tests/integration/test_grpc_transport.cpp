@@ -46,6 +46,7 @@
 #include <hegadb/server/execution/ExecutionBatch.h>
 #include <hegadb/server/execution/EncryptedMask.h>
 #include <hegadb/server/storage/StorageManager.h>
+#include <hegadb/server/handoff/DefaultHandoffPolicy.h>
 
 // ── Client components ──────────────────────────────────────────────────────
 #include <hegadb/client/SQLParser.h>
@@ -162,8 +163,9 @@ static std::optional<GrpcTransportTestContext> startTestServer()
     // QueryExecutor + receiver
     auto executor = std::make_shared<server::QueryExecutor>(
         ctx.catalog, ctx.storage, ctx.crypto_context);
+    auto policy = std::make_unique<server::handoff::DefaultHandoffPolicy>();
     auto receiver = std::make_shared<server::ExecuteQueryReceiver>(
-        ctx.catalog, executor);
+        ctx.catalog, executor, std::move(policy));
 
     // gRPC server on OS-assigned port (0 = let the OS pick)
     ctx.server = std::make_unique<transport::grpc::GrpcServer>("127.0.0.1:0");

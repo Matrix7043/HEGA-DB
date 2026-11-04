@@ -21,6 +21,7 @@ public:
      * - Rotation keys (for SIMD operations)
      */
     void generateEvaluationKeys();
+    void generateRotationKeys();
 
     // BFV key accessors
     lbcrypto::PublicKey<lbcrypto::DCRTPoly> getBFVPublicKey() const;

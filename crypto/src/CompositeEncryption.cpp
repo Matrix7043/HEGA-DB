@@ -132,4 +132,9 @@ KeyManager const& CompositeEncryption::getKeyManager() const
     return keyManager_;
 }
 
+void CompositeEncryption::generateRotationKeys()
+{
+    keyManager_.generateRotationKeys();
+}
+
 } // namespace hegadb::crypto

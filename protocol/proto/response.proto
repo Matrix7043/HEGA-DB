@@ -24,6 +24,15 @@ enum ResultMode {
   RESULT_MODE_MASKED_ROWS   = 2;
 }
 
+/**
+ * Indicates where the query was executed.
+ */
+enum ExecutionLocation {
+  EXECUTION_LOCATION_UNSPECIFIED = 0;
+  EXECUTION_LOCATION_SERVER      = 1;
+  EXECUTION_LOCATION_CLIENT      = 2;
+}
+
 // ---------------------------------------------------------------------------
 // Column-oriented encrypted result payload
 // ---------------------------------------------------------------------------
@@ -68,10 +77,13 @@ message QueryResult {
  * and `result` is left empty.
  */
 message QueryResponse {
-  ProtocolVersion protocol_version = 1;
-  RequestId       request_id       = 2;
-  Status          status           = 3;
+  ProtocolVersion    protocol_version    = 1;
+  RequestId          request_id          = 2;
+  Status             status              = 3;
 
   // The query result payload.  Present on success; absent on error.
   QueryResult result = 4;
+  
+  // Indicates where the query was executed
+  ExecutionLocation execution_location = 5;
 }

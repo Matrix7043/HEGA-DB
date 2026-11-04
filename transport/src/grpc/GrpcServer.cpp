@@ -16,7 +16,7 @@ namespace hegadb::transport::grpc {
         * RESOURCE_EXHAUSTED. 64 MiB fits roughly 60 BFV / 18 CKKS parameters
         * per request; tune to taste.
         */
-        constexpr int MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+        constexpr int MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
  
     } // namespace
 

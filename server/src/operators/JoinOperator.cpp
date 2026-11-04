@@ -29,6 +29,33 @@ void JoinOperator::open(execution::ExecutionContext& context)
     accumulated_mask_.reset();
 }
 
+namespace {
+
+lbcrypto::Ciphertext<lbcrypto::DCRTPoly> rotateCiphertext(
+    lbcrypto::CryptoContext<lbcrypto::DCRTPoly> ctx,
+    lbcrypto::Ciphertext<lbcrypto::DCRTPoly> const& ct,
+    int32_t offset)
+{
+    if (offset == 0) return ct;
+    try {
+        return ctx->EvalRotate(ct, offset);
+    } catch (...) {
+        // Fall back to decomposing offset into powers of two
+        int32_t remaining = std::abs(offset);
+        int32_t sign = (offset < 0) ? -1 : 1;
+        auto current = ct;
+        for (int32_t step = 1 << 20; step > 0; step >>= 1) {
+            if (remaining >= step) {
+                current = ctx->EvalRotate(current, sign * step);
+                remaining -= step;
+            }
+        }
+        return current;
+    }
+}
+
+} // anonymous namespace
+
 crypto::OpenFHECiphertext JoinOperator::replicateLeftColumn(
     crypto::OpenFHECiphertext const& col,
     size_t n,
@@ -47,7 +74,7 @@ crypto::OpenFHECiphertext JoinOperator::replicateLeftColumn(
 
     auto result = base_ct;
     for (size_t j = 1; j < m; ++j) {
-        auto shifted = ctx->EvalRotate(base_ct, -static_cast<int32_t>(j * n));
+        auto shifted = rotateCiphertext(ctx, base_ct, -static_cast<int32_t>(j * n));
         result = ctx->EvalAdd(result, shifted);
     }
 
@@ -74,7 +101,7 @@ crypto::OpenFHECiphertext JoinOperator::replicateRightColumn(
 
         // Rotate slot j to slot 0
         if (j > 0) {
-            isolated = ctx->EvalRotate(isolated, static_cast<int32_t>(j));
+            isolated = rotateCiphertext(ctx, isolated, static_cast<int32_t>(j));
         }
 
         // Broadcast slot 0 to slots 0..n-1
@@ -86,14 +113,14 @@ crypto::OpenFHECiphertext JoinOperator::replicateRightColumn(
 
         // Duplicate across n slots by powers-of-two rotations
         for (size_t step = 1; step < n; step *= 2) {
-            auto rotated = ctx->EvalRotate(isolated, -static_cast<int32_t>(step));
+            auto rotated = rotateCiphertext(ctx, isolated, -static_cast<int32_t>(step));
             isolated = ctx->EvalAdd(isolated, rotated);
         }
         isolated = ctx->EvalMult(isolated, pt_block);
 
         // Place at block j
         if (j > 0) {
-            isolated = ctx->EvalRotate(isolated, -static_cast<int32_t>(j * n));
+            isolated = rotateCiphertext(ctx, isolated, -static_cast<int32_t>(j * n));
         }
 
         if (!result) {

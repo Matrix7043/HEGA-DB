@@ -1,6 +1,7 @@
 #include <hegadb/server/evaluator/ComparisonEvaluator.h>
 #include <hegadb/server/evaluator/ComparisonPolynomial.h>
-#include <hegadb/logging/Logger.h>
+#include <hegadb/server/metrics/MetricsUpdater.h>
+#include <hegadb/server/metrics/ComponentLogger.h>
 #include <stdexcept>
 #include <vector>
 
@@ -20,7 +21,7 @@ execution::EncryptedMask ComparisonEvaluator::evaluate(
         ? crypto_context_.getBFVContext()
         : crypto_context_.getCKKSContext();
 
-    logging::debug("ComparisonEvaluator: Evaluating CT vs CT comparison");
+    metrics::ComponentLogger::get("evaluator")->debug("Evaluating CT vs CT comparison");
 
     auto diff = ctx->EvalSub(left.getCiphertext(), right.getCiphertext());
     auto neg_diff = ctx->EvalSub(right.getCiphertext(), left.getCiphertext());
@@ -43,7 +44,7 @@ execution::EncryptedMask ComparisonEvaluator::evaluate(
         ? crypto_context_.getBFVContext()
         : crypto_context_.getCKKSContext();
 
-    logging::debug("ComparisonEvaluator: Evaluating CT vs PT comparison (zero depth sub)");
+    metrics::ComponentLogger::get("evaluator")->debug("Evaluating CT vs PT comparison (zero depth sub)");
 
     auto pt = right_pt;
     auto diff = ctx->EvalSub(left.getCiphertext(), pt);
@@ -83,31 +84,60 @@ execution::EncryptedMask ComparisonEvaluator::evaluateOpOnDiff(
     crypto::SchemeType scheme_type,
     types::DataType original_type)
 {
+    auto logger = metrics::ComponentLogger::get("evaluator");
     lbcrypto::Ciphertext<lbcrypto::DCRTPoly> result_ct;
 
+    // Estimate HE operations based on comparison type and create counter
+    uint64_t est_mults = 0;
+    uint64_t est_adds = 0;
+    uint32_t est_depth = 0;
+    
     switch (op) {
     case operations::ComparisonOp::EQ:
+        est_mults = 8;  // Exponentiation by squaring for p-1
+        est_adds = 2;
+        est_depth = 4;
         result_ct = evaluateEQOnDiff(diff, ctx);
         break;
     case operations::ComparisonOp::NEQ:
+        est_mults = 8;
+        est_adds = 1;
+        est_depth = 4;
         result_ct = evaluateNEQOnDiff(diff, ctx);
         break;
     case operations::ComparisonOp::LT:
+        est_mults = 12;  // Paterson-Stockmeyer polynomial
+        est_adds = 8;
+        est_depth = 5;
         result_ct = evaluateLTOnDiff(diff, ctx);
         break;
     case operations::ComparisonOp::GT:
+        est_mults = 12;
+        est_adds = 8;
+        est_depth = 5;
         result_ct = evaluateGTOnDiff(neg_diff, ctx);
         break;
     case operations::ComparisonOp::LTE:
+        est_mults = 20;  // LT + EQ combined
+        est_adds = 11;
+        est_depth = 5;
         result_ct = evaluateLTEOnDiff(diff, neg_diff, ctx);
         break;
     case operations::ComparisonOp::GTE:
+        est_mults = 20;
+        est_adds = 11;
+        est_depth = 5;
         result_ct = evaluateGTEOnDiff(diff, neg_diff, ctx);
         break;
     default:
-        logging::error("ComparisonEvaluator: Unknown comparison operator");
+        logger->error("Unknown comparison operator");
         throw std::runtime_error("Unknown comparison operator");
     }
+
+    // Create HE operation counter with estimates (RAII will update metrics on destruction)
+    metrics::HEOpCounter op_counter(est_mults, est_adds, est_depth);
+
+    logger->debug("evaluateOpOnDiff: completed for op={}", static_cast<int>(op));
 
     return execution::EncryptedMask(
         crypto::OpenFHECiphertext(result_ct, scheme_type, original_type),

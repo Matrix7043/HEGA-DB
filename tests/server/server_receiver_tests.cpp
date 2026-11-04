@@ -5,6 +5,7 @@
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
 #include <hegadb/server/execution/QueryExecutor.h>
 #include <hegadb/server/storage/StorageManager.h>
+#include <hegadb/server/handoff/DefaultHandoffPolicy.h>
 
 #include <chrono>
 #include <gtest/gtest.h>
@@ -130,7 +131,8 @@ std::shared_ptr<hegadb::server::ExecuteQueryReceiver> createTestReceiver()
     auto storage = std::make_shared<MockStorageManager>(crypto_context, catalog);
     auto executor = std::make_shared<hegadb::server::QueryExecutor>(
         catalog, storage, crypto_context);
-    return std::make_shared<hegadb::server::ExecuteQueryReceiver>(catalog, executor);
+    auto policy = std::make_unique<hegadb::server::handoff::DefaultHandoffPolicy>();
+    return std::make_shared<hegadb::server::ExecuteQueryReceiver>(catalog, executor, std::move(policy));
 }
 
 // Helper to construct a basic valid ExecuteQuery proto
