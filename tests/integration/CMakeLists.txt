@@ -206,6 +206,18 @@ set_tests_properties(
     PROPERTIES FIXTURES_REQUIRED HegadbDataFixture
 )
 
+# Group label: "ctest -L integration" runs these. SetupTestDatabase is a
+# fixture that CTest also runs before the tests that need it.
+set_tests_properties(
+    SetupTestDatabase
+    GrpcTransportE2ETest
+    QueryExecutionTest
+    FileStorageTest
+    QueryTypesTest
+    LogicalOperationsTest
+    PROPERTIES LABELS "integration"
+)
+
 # Diagnostic: wire byte inspection
 add_executable(debug_wire_bytes debug_wire_bytes.cpp)
 target_link_libraries(debug_wire_bytes PRIVATE
