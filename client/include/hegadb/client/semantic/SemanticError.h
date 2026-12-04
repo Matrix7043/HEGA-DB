@@ -11,7 +11,12 @@ enum class SemanticErrorKind {
     ColumnNotFound,
     TypeMismatch,
     AmbigousColumn,
-    DuplicateColumn
+    DuplicateColumn,
+    TableAlreadyExists,
+    InvalidTableDefinition,
+    InvalidJoin,
+    ValueCountMismatch,
+    NullConstraintViolation
 };
 
 class SemanticError : public std::runtime_error {

@@ -5,10 +5,15 @@ namespace hegadb::client::ast {
 
 enum class ASTNodeKind {
     SelectStmt,
+    CreateTableStmt,
+    DropTableStmt,
+    InsertStmt,
     TableRef,
+    JoinClause,
     ColumnRef,
     Wildcard,
     Literal,
+    NullLiteral,
     ComparisonExpr,
     LogicalExpr,
     NotExpr,

@@ -13,9 +13,12 @@ class  HEGADBLexer : public antlr4::Lexer {
 public:
   enum {
     SELECT = 1, FROM = 2, WHERE = 3, AND = 4, OR = 5, NOT = 6, TRUE = 7, 
-    FALSE = 8, EQ = 9, NEQ = 10, LTE = 11, GTE = 12, LT = 13, GT = 14, STAR = 15, 
-    COMMA = 16, LPAREN = 17, RPAREN = 18, SEMICOLON = 19, INTEGER_LITERAL = 20, 
-    STRING_LITERAL = 21, IDENTIFIER = 22, WS = 23, LINE_COMMENT = 24, BLOCK_COMMENT = 25
+    FALSE = 8, NULL_ = 9, CREATE = 10, DROP = 11, TABLE = 12, INSERT = 13, 
+    INTO = 14, VALUES = 15, INNER = 16, JOIN = 17, ON = 18, INTEGER = 19, 
+    FLOAT = 20, STRING = 21, BOOLEAN = 22, EQ = 23, NEQ = 24, LTE = 25, 
+    GTE = 26, LT = 27, GT = 28, STAR = 29, COMMA = 30, DOT = 31, LPAREN = 32, 
+    RPAREN = 33, SEMICOLON = 34, INTEGER_LITERAL = 35, STRING_LITERAL = 36, 
+    IDENTIFIER = 37, WS = 38, LINE_COMMENT = 39, BLOCK_COMMENT = 40
   };
 
   explicit HEGADBLexer(antlr4::CharStream *input);

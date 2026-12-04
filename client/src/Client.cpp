@@ -1,4 +1,5 @@
 #include "hegadb/catalog/db-client/CatalogCache.h"
+#include "hegadb/client/ast/ASTNode.h"
 #include "hegadb/client/ast/SelectStmt.h"
 #include "hegadb/client/protocol/ExecuteQueryEncoder.h"
 #include "hegadb/crypto/CompositeEncryption.h"
@@ -145,19 +146,76 @@ int Client::run()
         logging::debug(
             "Semantic validation completed successfully");
 
+        // SELECT and INSERT continue below, through query preparation (their
+        // literals are encrypted). CREATE TABLE / DROP TABLE take the DDL path.
+        auto const* select_stmt = dynamic_cast<ast::SelectStmt const*>(ast.get());
+
+        bool const is_ddl = ast->kind() == ast::ASTNodeKind::CreateTableStmt
+            || ast->kind() == ast::ASTNodeKind::DropTableStmt;
+
+        if (is_ddl) {
+            // CREATE TABLE / DROP TABLE: no encryption or query preparation,
+            // the validated statement is sent to the server as it is.
+            try {
+                logging::debug(
+                    "Encoding DDL request: query_id={}",
+                    queryId);
+
+                auto request = hegadb::client::protocol::ExecuteQueryEncoder::encodeDdl(
+                    *ast, queryId);
+
+                std::cout << "Sending statement to server...\n";
+
+                auto response = transport->execute(request);
+
+                logging::debug(
+                    "Received DDL response: query_id={} status={}",
+                    queryId,
+                    static_cast<int>(response.status().code()));
+
+                std::cout
+                    << "Server response:\n"
+                    << "  Request ID: "
+                    << response.request_id().value()
+                    << '\n'
+                    << "  Status: "
+                    << response.status().code()
+                    << '\n'
+                    << "  Message: "
+                    << response.status().message()
+                    << "\n\n";
+
+            } catch (std::exception const& error) {
+                std::cout
+                    << "Statement execution failed: "
+                    << error.what()
+                    << '\n';
+
+                logging::error(
+                    "DDL execution failed: query_id={} error={}",
+                    queryId,
+                    error.what());
+            }
+
+            continue;
+        }
+
         std::cout << "Query accepted.\n";
 
+        // The AST printer only knows SELECT.
         hegadb::client::ast::ASTPrinter printer;
-        auto const astPath = printer.print(dynamic_cast<ast::SelectStmt const*>(ast.get()),
-            "logs/ast", queryId);
-        if (!astPath.empty()) {
-            logging::debug(
-                "AST written to: {}",
-                astPath.string());
-        } else {
-            logging::warn(
-                "Failed to write AST: query_id={}",
-                queryId);
+        if (select_stmt != nullptr) {
+            auto const astPath = printer.print(select_stmt,
+                "logs/ast", queryId);
+            if (!astPath.empty()) {
+                logging::debug(
+                    "AST written to: {}",
+                    astPath.string());
+            } else {
+                logging::warn(
+                    "Failed to write AST: query_id={}",
+                    queryId);
+            }
         }
 
         // ========================================================
