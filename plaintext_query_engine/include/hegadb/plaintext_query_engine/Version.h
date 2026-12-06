@@ -1,5 +1,5 @@
-#ifndef VERSION_H
-#define VERSION_H
+#ifndef PLAINTEXT_QUERY_ENGINE_VERSION_H
+#define PLAINTEXT_QUERY_ENGINE_VERSION_H
 
 #include <string_view>
 

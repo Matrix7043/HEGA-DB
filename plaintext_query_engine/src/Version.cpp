@@ -14,15 +14,15 @@ constexpr bool isDottedTriple(std::string_view text) noexcept
         return false;
 
     std::size_t parts = 0;
-    std::size_t expected_parts = 3;
+    constexpr std::size_t expected_parts = 3;
     std::size_t pos = 0;
 
     while (pos <= text.size()) {
         std::size_t const dot = text.find('.', pos);
-        std::string_view const segement = (dot == std::string_view::npos) ? text.substr(pos) : text.substr(pos, dot - pos);
-        if (segement.empty())
+        std::string_view const segment = (dot == std::string_view::npos) ? text.substr(pos) : text.substr(pos, dot - pos);
+        if (segment.empty())
             return false;
-        for (char c : segement) {
+        for (char c : segment) {
             if (c < '0' || c > '9')
                 return false;
         }
@@ -38,6 +38,7 @@ static_assert(isDottedTriple(kVersion), "kVersion must look like MAJOR.MINOR.PAT
 
 }
 
+// Returns the current version number of plaintext_query_engine
 std::string_view version() noexcept
 {
     return kVersion;
