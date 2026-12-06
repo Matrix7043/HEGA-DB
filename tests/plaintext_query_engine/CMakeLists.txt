@@ -1,0 +1,38 @@
+# ============================================================
+# Plaintext Query Engine Tests
+#
+# One executable, pqe_tests. Each step adds its *_test.cpp file to the list.
+# gtest_discover_tests registers every TEST as its own CTest entry, so you can
+# run just this module with:  ctest --test-dir build -R <SuiteName>
+# ============================================================
+
+# The top-level CMakeLists.txt adds -w (suppress ALL warnings) to every
+# directory. -w overrides -Werror, so remove it here; otherwise the strict
+# flags below would be silently ignored. Only this directory is affected.
+get_directory_property(pqe_test_dir_opts COMPILE_OPTIONS)
+list(REMOVE_ITEM pqe_test_dir_opts -w)
+set_directory_properties(PROPERTIES COMPILE_OPTIONS "${pqe_test_dir_opts}")
+
+add_executable(pqe_tests
+    version_test.cpp
+)
+
+target_link_libraries(pqe_tests
+    PRIVATE
+        hegadb_plaintext_query_engine
+        GTest::gtest_main
+)
+
+target_compile_options(pqe_tests
+    PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wconversion
+        -Werror
+)
+
+# include(GoogleTest) and find_package(GTest) are already done by the parent
+# tests/CMakeLists.txt, so GTest::gtest_main and gtest_discover_tests are
+# available here.
+gtest_discover_tests(pqe_tests)

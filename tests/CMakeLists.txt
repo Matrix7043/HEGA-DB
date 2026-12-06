@@ -619,3 +619,11 @@ gtest_discover_tests(join_query_tests)
 # ============================================================
 
 add_subdirectory(integration)
+
+# ============================================================
+# Plaintext Query Engine Tests
+# ============================================================
+
+if(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
+    add_subdirectory(plaintext_query_engine)
+endif()
