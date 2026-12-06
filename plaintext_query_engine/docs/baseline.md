@@ -89,4 +89,4 @@ The engine's allowed dependencies were checked in the same graph:
 ## Manual checks
 
 - [x] Warnings-as-errors check (guide step 1, section 7): a deliberate unused variable in `version.cpp`
-      broke the build, and `-w` was absent from the compile command. Date: ________
+      broke the build, and `-w` was absent from the compile command. Date: 2026-12-06

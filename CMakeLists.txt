@@ -98,8 +98,7 @@ if(HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER)
   add_subdirectory(crypto)
 endif()
 
-if(HEGADB_BUILD_CLIENT AND HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
-  enable_testing()
+if(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
   add_subdirectory(plaintext_query_engine)
 endif()
 
