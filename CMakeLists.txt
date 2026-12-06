@@ -59,11 +59,12 @@ endif()
 # ============================================================
 
 option(HEGADB_BUILD_CATALOG "Build HEGADB catalog service" ON)
+option(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE "Build Plaintext Query Engine" ON)
 option(HEGADB_BUILD_CLIENT "Build HEGADB client" ON)
 option(HEGADB_BUILD_SERVER "Build HEGADB server" ON)
 option(HEGADB_BUILD_TESTS "Build HEGADB tests" ON)
 
-if(NOT (HEGADB_BUILD_CATALOG OR HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER))
+if(NOT (HEGADB_BUILD_CATALOG OR HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER OR HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE))
   message(FATAL_ERROR
     "Nothing to build: enable at least one of HEGADB_BUILD_CATALOG, "
     "HEGADB_BUILD_CLIENT or HEGADB_BUILD_SERVER")
@@ -80,6 +81,7 @@ endif()
 
 message(STATUS "HEGADB components: "
   "catalog=${HEGADB_BUILD_CATALOG} "
+  "plaintext query engine=${HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE} "
   "server=${HEGADB_BUILD_SERVER} "
   "client=${HEGADB_BUILD_CLIENT} "
   "tests=${HEGADB_BUILD_TESTS}")
@@ -96,6 +98,10 @@ if(HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER)
   add_subdirectory(crypto)
 endif()
 
+if(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
+  add_subdirectory(plaintext_query_engine)
+endif()
+
 # Shared by all components. catalog/ and transport/ decide internally
 # which of their libraries to define based on the options above.
 add_subdirectory(catalog)
@@ -109,6 +115,7 @@ endif()
 if(HEGADB_BUILD_SERVER)
   add_subdirectory(server)
 endif()
+
 
 # Execution module depends on both client and server
 add_subdirectory(execution)
