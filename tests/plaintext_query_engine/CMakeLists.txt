@@ -15,6 +15,7 @@ set_directory_properties(PROPERTIES COMPILE_OPTIONS "${pqe_test_dir_opts}")
 
 add_executable(pqe_tests
     version_test.cpp
+    value_test.cpp
 )
 
 target_link_libraries(pqe_tests
