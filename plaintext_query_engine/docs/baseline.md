@@ -5,7 +5,7 @@ Read this again at every checkpoint: a failure listed here is **not** caused by
 the engine.
 
 | | |
-|---|---|
+| --- | --- |
 | Recorded on | 2026-12-06 |
 | Commit | `c7212ea` (`origin/development`, "Merge pull request #36 … feature/transport/query-result") |
 | Build folder | `build-baseline/` (default options, configured before any engine change) |
@@ -16,7 +16,7 @@ the engine.
 Default options, no `-D` flags:
 
 | Option | Value |
-|---|---|
+| --- | --- |
 | `HEGADB_BUILD_CATALOG` / `CLIENT` / `SERVER` / `TESTS` | `ON` |
 | `HEGADB_ENABLE_CUDA` | `OFF` (CUDA not installed; not needed) |
 | `CMAKE_BUILD_TYPE` | *(empty — no optimisation flags)* |
@@ -64,7 +64,7 @@ its own tests: `ctest --test-dir build -R <pattern>`.
 The engine's allowed dependencies were checked in the same graph:
 
 | Target | Pulls in crypto or server? |
-|---|---|
+| --- | --- |
 | `hegadb_types` | No (header-only, no dependencies) |
 | `hegadb_operations` | No (header-only, no dependencies) |
 | `hegadb_logging` | No (spdlog only) |
@@ -73,7 +73,7 @@ The engine's allowed dependencies were checked in the same graph:
 ## Toolchain
 
 | Tool / library | Version |
-|---|---|
+| --- | --- |
 | OS | Arch Linux on WSL2 (kernel 6.18.33.2-microsoft-standard-WSL2) |
 | Compiler | GCC 16.2.1 (20260810), `/usr/sbin/c++` |
 | CMake | 4.4.3 |
@@ -88,5 +88,5 @@ The engine's allowed dependencies were checked in the same graph:
 
 ## Manual checks
 
-- [ ] Warnings-as-errors check (guide step 1, section 7): a deliberate unused variable in `version.cpp`
+- [x] Warnings-as-errors check (guide step 1, section 7): a deliberate unused variable in `version.cpp`
       broke the build, and `-w` was absent from the compile command. Date: ________
