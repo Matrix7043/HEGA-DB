@@ -5,3 +5,4 @@ Testing/
 .cache/
 *.log
 logs/
+**/docs/guide/
