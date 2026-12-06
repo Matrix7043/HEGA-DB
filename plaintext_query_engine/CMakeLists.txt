@@ -6,6 +6,11 @@ add_library(hegadb_plaintext_query_engine
   src/Version.cpp
 )
 
+target_compile_options(hegadb_plaintext_query_engine
+  PRIVATE
+    -Wall -Wextra -Wpedantic -Wconversion -Werror
+)
+
 target_include_directories(hegadb_plaintext_query_engine
   PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
