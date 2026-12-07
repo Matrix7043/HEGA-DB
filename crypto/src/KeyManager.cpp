@@ -18,8 +18,29 @@ KeyManager::KeyManager(OpenFHEContext& context)
 {
 }
 
+KeyManager::~KeyManager()
+{
+    clearEvaluationKeys();
+}
+
+void KeyManager::clearEvaluationKeys()
+{
+    if (bfvPrivateKey_) {
+        auto const& tag = bfvPrivateKey_->GetKeyTag();
+        lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalMultKeys(tag);
+        lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalAutomorphismKeys(tag);
+    }
+    if (ckksPrivateKey_) {
+        auto const& tag = ckksPrivateKey_->GetKeyTag();
+        lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalMultKeys(tag);
+        lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalAutomorphismKeys(tag);
+    }
+}
+
 void KeyManager::generateKeys()
 {
+    clearEvaluationKeys();
+
     // Generate BFV key pair
     auto bfvContext = context_.getBFVContext();
     auto bfvKeyPair = bfvContext->KeyGen();
@@ -46,14 +67,16 @@ void KeyManager::generateEvaluationKeys()
     auto bfvContext = context_.getBFVContext();
     auto ckksContext = context_.getCKKSContext();
 
+    // Clear any stale eval keys for these tags before regenerating
+    clearEvaluationKeys();
+
     // Generate multiplication/relinearization keys for BFV
     bfvContext->EvalMultKeyGen(bfvPrivateKey_);
 
-    // Generate rotation keys for BFV (needed for string operations)
-    // Generate keys for all possible rotations up to half the ring dimension
+    // Generate power-of-two rotation keys for BFV up to and including ringDim / 2 (±16384 at N=32768)
     std::vector<int32_t> indexList;
     int32_t ringDim = bfvContext->GetRingDimension();
-    for (int32_t i = 1; i < static_cast<int32_t>(ringDim / 2); i *= 2) {
+    for (int32_t i = 1; i <= static_cast<int32_t>(ringDim / 2); i *= 2) {
         indexList.push_back(i);
         indexList.push_back(-i);
     }
@@ -61,9 +84,6 @@ void KeyManager::generateEvaluationKeys()
 
     // Generate multiplication/relinearization keys for CKKS
     ckksContext->EvalMultKeyGen(ckksPrivateKey_);
-
-    // Generate rotation keys for CKKS
-    ckksContext->EvalRotateKeyGen(ckksPrivateKey_, indexList);
 }
 
 lbcrypto::PublicKey<lbcrypto::DCRTPoly> KeyManager::getBFVPublicKey() const
@@ -215,6 +235,23 @@ void KeyManager::saveKeys(std::string const& directory_path) const
         } catch (...) {
             // CKKS eval mult keys not available — skip silently
         }
+
+        // Save BFV rotation (automorphism) keys
+        try {
+            std::string bfv_rot_file_path = directory_path + "/bfv_eval_rotate_key.bin";
+            std::ofstream bfv_rot_file(bfv_rot_file_path, std::ios::binary);
+            if (bfv_rot_file.is_open()) {
+                bool rot_ok = bfv_ctx->SerializeEvalAutomorphismKey(bfv_rot_file, lbcrypto::SerType::BINARY, bfv_ctx);
+                bfv_rot_file.flush();
+                bool stream_ok = bfv_rot_file.good();
+                bfv_rot_file.close();
+                if (!rot_ok || !stream_ok) {
+                    std::filesystem::remove(bfv_rot_file_path);
+                }
+            }
+        } catch (...) {
+            // Rotation keys not available — skip silently
+        }
     }
 
     std::cout << "Keys saved successfully\n";
@@ -227,8 +264,10 @@ void KeyManager::loadKeys(std::string const& directory_path)
     if (!keyFilesExist(directory_path)) {
         throw std::runtime_error("Key files do not exist in directory: " + directory_path);
     }
+
+    clearEvaluationKeys();
     
-    // Load crypto contexts (currently skipped - see implementation)
+    // Load crypto contexts
     loadContext(directory_path);
     
     // Load BFV keys
@@ -265,13 +304,14 @@ void KeyManager::loadKeys(std::string const& directory_path)
         std::cout << "  CKKS public key loaded\n";
     }
 
-    // Load evaluation (relinearization) keys if they were saved
+    // Load evaluation (relinearization + rotation) keys if they were saved
     {
         auto bfv_eval_path  = directory_path + "/bfv_eval_mult_key.bin";
         auto ckks_eval_path = directory_path + "/ckks_eval_mult_key.bin";
+        auto bfv_rot_path   = directory_path + "/bfv_eval_rotate_key.bin";
 
-        // Clear existing eval mult keys cache first so we don't conflict with stale keys
-        context_.getBFVContext()->ClearEvalMultKeys();
+        // Clear any pre-existing eval keys for the loaded keyTags before inserting
+        clearEvaluationKeys();
 
         if (std::filesystem::exists(bfv_eval_path) && std::filesystem::file_size(bfv_eval_path) > 0) {
             try {
@@ -292,6 +332,17 @@ void KeyManager::loadKeys(std::string const& directory_path)
                 std::cout << "  CKKS eval mult key loaded\n";
             } catch (std::exception const& e) {
                 std::cerr << "  Warning: could not load CKKS eval mult key: " << e.what() << "\n";
+            }
+        }
+
+        if (std::filesystem::exists(bfv_rot_path) && std::filesystem::file_size(bfv_rot_path) > 0) {
+            try {
+                std::ifstream bfv_rot_file(bfv_rot_path, std::ios::binary);
+                context_.getBFVContext()->DeserializeEvalAutomorphismKey(bfv_rot_file,
+                                                                         lbcrypto::SerType::BINARY);
+                std::cout << "  BFV eval rotate key loaded\n";
+            } catch (std::exception const& e) {
+                std::cerr << "  Warning: could not load BFV eval rotate key: " << e.what() << "\n";
             }
         }
     }
@@ -369,6 +420,27 @@ void KeyManager::loadContext(std::string const& directory_path)
             if (loaded_modulus != expected_modulus) {
                 throw std::runtime_error("Stored BFV context has plaintext modulus " + std::to_string(loaded_modulus) +
                                          " but current configuration requires " + std::to_string(expected_modulus) +
+                                         ". Stored keys are incompatible.");
+            }
+
+            auto loaded_ring_dim = loaded_bfv_context->GetRingDimension();
+            auto expected_ring_dim = context_.getBFVContext()->GetRingDimension();
+            if (loaded_ring_dim != expected_ring_dim) {
+                throw std::runtime_error("Stored BFV context has ring dimension " + std::to_string(loaded_ring_dim) +
+                                         " but current configuration requires " + std::to_string(expected_ring_dim) +
+                                         ". Stored keys are incompatible.");
+            }
+
+            auto loaded_rlwe = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRLWE<lbcrypto::DCRTPoly>>(
+                loaded_bfv_context->GetCryptoParameters());
+            auto expected_rlwe = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRLWE<lbcrypto::DCRTPoly>>(
+                context_.getBFVContext()->GetCryptoParameters());
+            if (loaded_rlwe && expected_rlwe &&
+                loaded_rlwe->GetMultiplicativeDepth() != expected_rlwe->GetMultiplicativeDepth()) {
+                throw std::runtime_error("Stored BFV context has multiplicative depth " +
+                                         std::to_string(loaded_rlwe->GetMultiplicativeDepth()) +
+                                         " but current configuration requires " +
+                                         std::to_string(expected_rlwe->GetMultiplicativeDepth()) +
                                          ". Stored keys are incompatible.");
             }
         }

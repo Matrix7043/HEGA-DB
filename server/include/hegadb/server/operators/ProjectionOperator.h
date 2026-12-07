@@ -45,6 +45,8 @@ public:
 
     Operator* getChild() { return child_.get(); }
 
+    std::vector<std::string> const& getColumnNames() const { return column_names_; }
+
 private:
     std::unique_ptr<Operator> child_;
     std::vector<std::string> column_names_;

@@ -15,6 +15,7 @@ FilterOperator::FilterOperator(
 void FilterOperator::open(execution::ExecutionContext& context)
 {
     context_ = &context;
+    accumulated_mask_.reset();
     child_->open(context);
 }
 
@@ -27,6 +28,10 @@ std::optional<execution::ExecutionBatch> FilterOperator::next()
     auto batch = child_->next();
     if (!batch) {
         return std::nullopt;
+    }
+
+    if (bypass_) {
+        return batch;
     }
 
     // Evaluate predicate on this batch

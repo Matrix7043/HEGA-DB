@@ -31,6 +31,7 @@ execution::ExecutionResult MaskedRowsResultStrategy::buildResult(
                 col_ct.getCiphertext(),
                 mask_ct.getCiphertext()
             );
+            ctx->RelinearizeInPlace(masked);
 
             masked_batch.addColumn(
                 col_name,

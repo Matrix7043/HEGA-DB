@@ -26,26 +26,34 @@ void OpenFHEContext::initializeBFVContext()
     //     arithmetic the maximum |diff| is 255, so only 255 of those candidates
     //     (the range [65282, 65536]) are ever non-zero, keeping the loop bounded.
     //
-    //   * RingDim is left to OpenFHE to choose automatically based on
-    //     HEStd_128_classic + depth 16 (typically selects 32768 for 128-bit
-    //     security).  Do NOT pin it here to avoid silently weakening security.
+    //   * RingDim is explicitly pinned to 32768 (packs 32,768 rows per ciphertext,
+    //     matching p - 1 = 65536 = 2 * N for full SIMD batching at HEStd_128_classic).
+    //
+    //   * MultiplicativeDepth = 20: 16 for Fermat EQ + 1 for WHERE mask fusion
+    //     + 1 for payload masking + 2 safety margin for AND chains.
     lbcrypto::CCParams<lbcrypto::CryptoContextBFVRNS> parameters;
 
-    // Security level drives automatic RingDim selection
+    // Security level
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
+
+    // Ring dimension: 32768 (full SIMD batching with p = 65537)
+    parameters.SetRingDim(32768);
 
     // Plaintext modulus: 65537 = 2^16 + 1 (NTT-friendly Fermat prime)
     parameters.SetPlaintextModulus(65537);
 
-    // Multiplicative depth: 16 squarings needed for diff^(p-1) = diff^65536
-    parameters.SetMultiplicativeDepth(16);
+    // Multiplicative depth: 20
+    parameters.SetMultiplicativeDepth(20);
 
     // Noise parameters
     parameters.SetStandardDeviation(3.2);
 
     // Key generation settings
+    // HYBRID with 6 digits keeps auxiliary modulus log(P) ~120 bits so total
+    // log(QP) stays within the ~881-bit HEStd_128_classic bound at N = 32768.
     parameters.SetSecretKeyDist(lbcrypto::UNIFORM_TERNARY);
     parameters.SetKeySwitchTechnique(lbcrypto::HYBRID);
+    parameters.SetNumLargeDigits(6);
 
     bfvContext_ = lbcrypto::GenCryptoContext(parameters);
 

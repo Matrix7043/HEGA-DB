@@ -23,7 +23,8 @@ public:
         std::unique_ptr<Operator> right_child,
         std::string left_table_name,
         std::string right_table_name,
-        planner::ExprPtr join_condition
+        planner::ExprPtr join_condition,
+        planner::ExprPtr where_predicate = nullptr
     );
 
     void open(execution::ExecutionContext& context) override;
@@ -31,33 +32,63 @@ public:
     void close() override;
 
     /**
-     * @brief Get the accumulated join mask
+     * @brief Push a WHERE predicate into the join so A-side and B-side
+     *        predicates are evaluated at depth 0 before/during the join.
+     */
+    void setWherePredicate(planner::ExprPtr where_predicate);
+
+    /**
+     * @brief Restrict materialized Reference Table B columns to projected columns
+     */
+    void setProjectedColumns(std::vector<std::string> projected_columns);
+
+    /**
+     * @brief Get the accumulated join (and pushed WHERE) mask
      */
     execution::EncryptedMask getAccumulatedMask() const;
 
-private:
-    crypto::OpenFHECiphertext replicateLeftColumn(
-        crypto::OpenFHECiphertext const& col,
-        size_t n,
-        size_t m,
-        lbcrypto::CryptoContext<lbcrypto::DCRTPoly> ctx
+    /**
+     * @brief Extract slot `slot_index` using `pt_basis` and broadcast across `target_slots`
+     *        (or all N slots when `target_slots == 0`) using log2 rotate-and-add operations.
+     */
+    static lbcrypto::Ciphertext<lbcrypto::DCRTPoly> extractAndBroadcast(
+        lbcrypto::Ciphertext<lbcrypto::DCRTPoly> const& ct,
+        size_t slot_index,
+        lbcrypto::Plaintext const& pt_basis,
+        lbcrypto::CryptoContext<lbcrypto::DCRTPoly> const& ctx,
+        size_t target_slots = 0
     );
 
-    crypto::OpenFHECiphertext replicateRightColumn(
-        crypto::OpenFHECiphertext const& col,
-        size_t n,
-        size_t m,
-        lbcrypto::CryptoContext<lbcrypto::DCRTPoly> ctx
-    );
+private:
+    void initializeTables();
+    void prepareWherePredicates();
+    void prepareBasisPlaintexts(lbcrypto::CryptoContext<lbcrypto::DCRTPoly> const& ctx);
 
     std::unique_ptr<Operator> left_child_;
     std::unique_ptr<Operator> right_child_;
     std::string left_table_name_;
     std::string right_table_name_;
     planner::ExprPtr join_condition_;
+    planner::ExprPtr where_predicate_;
+    std::vector<std::string> projected_columns_;
     execution::ExecutionContext* context_ = nullptr;
     std::unique_ptr<execution::EncryptedMask> accumulated_mask_;
-    bool executed_ = false;
+
+    bool initialized_ = false;
+    bool fact_is_left_ = true;
+    size_t fact_batch_idx_ = 0;
+
+    std::string fact_table_name_;
+    std::string ref_table_name_;
+    std::string fact_key_col_;
+    std::string ref_key_col_;
+
+    std::vector<execution::ExecutionBatch> fact_batches_;
+    std::vector<execution::ExecutionBatch> ref_batches_;
+    std::vector<planner::ExprPtr> fact_where_preds_;
+    std::vector<planner::ExprPtr> ref_where_preds_;
+    std::vector<lbcrypto::Ciphertext<lbcrypto::DCRTPoly>> ref_where_masks_;
+    std::vector<lbcrypto::Plaintext> basis_plaintexts_;
 };
 
 } // namespace hegadb::server::operators

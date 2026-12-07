@@ -1,36 +1,13 @@
 /**
  * @file join_query_tests.cpp
- * @brief Comprehensive tests for equi-join queries — with and without WHERE clauses.
+ * @brief Comprehensive tests for LHE Fact-A / Reference-B Equi-Join + WHERE queries.
  *
- * Data layout after JoinOperator replication (N=left rows, M=right rows):
- *
- *   Slot index = j * N + i
- *     i in [0, N-1]  -> left table row index
- *     j in [0, M-1]  -> right table row index
- *
- * All encryption and homomorphic evaluation use real BFV ciphertexts.
- * MockScanOperator only replaces disk I/O — the crypto path is fully live.
- *
- * Test matrix
- * ───────────
- *  Planner
- *    1. PlanJoinQuerySuccessfully
- *    2. PlanJoinWithWhereClause
- *    3. PlanJoinThrowsOnNonExistentTable
- *
- *  JoinOperator — mask correctness
- *    4. JoinMaskTwoByTwo_PartialMatch          (2x2, 2 matching pairs)
- *    5. JoinMaskAllZeroWhenNoRowsMatch          (2x2, no matches)
- *    6. JoinMaskOneByOne_MatchingRows           (1x1, single match)
- *    7. JoinBatchHasQualifiedAndUnqualifiedCols (column naming)
- *    8. JoinRowCountIsNTimesM                   (row count arithmetic)
- *
- *  ExecutionEngine — join + WHERE combined mask
- *    9.  JoinWhereOnLeftColumn   (grade > threshold, keeps 1 of 2 matches)
- *   10.  JoinWhereOnRightColumn  (score > threshold, keeps 1 of 2 matches)
- *   11.  JoinWhereEliminatesAll  (impossible threshold, combined mask all-zero)
- *   12.  JoinWherePreservesAll   (trivially-true threshold, combined = join mask)
- *   13.  JoinAndWhereCompound    (grade > t AND score > s, no surviving pair)
+ * Data layout after JoinOperator (larger table = Fact Table A, smaller = Reference Table B):
+ *   - Output batch has |A_batch| rows aligned to Fact Table A's slots [0 .. |A_batch|-1].
+ *   - Fact Table A columns remain untouched at depth 0.
+ *   - Reference Table B columns are joined via extractAndBroadcast + EQ accumulation (depth 17-18).
+ *   - Validity mask (M_join [& M_where]) is returned alongside columns via RESULT_MODE_ROWS_AND_MASK,
+ *     preserving signed [-128, 127] values including real 0s.
  */
 
 #include <gtest/gtest.h>
@@ -43,19 +20,21 @@
 #include <hegadb/server/execution/ExecutionContext.h>
 #include <hegadb/server/execution/ExecutionEngine.h>
 #include <hegadb/server/execution/ExecutionPlan.h>
+#include <hegadb/server/execution/QueryExecutor.h>
 #include <hegadb/server/operators/FilterOperator.h>
 #include <hegadb/server/operators/JoinOperator.h>
 #include <hegadb/server/operators/ProjectionOperator.h>
 #include <hegadb/server/planner/ExpressionPlanner.h>
 #include <hegadb/server/planner/QueryPlanner.h>
+#include <hegadb/server/storage/EncryptedTable.h>
 #include <hegadb/server/storage/StorageManager.h>
 #include <hegadb/operations/ComparisonOp.h>
 #include <hegadb/operations/LogicalOp.h>
 #include "query.pb.h"
 
 #include <memory>
-#include <vector>
 #include <unordered_map>
+#include <vector>
 
 using namespace hegadb;
 using namespace hegadb::server;
@@ -66,55 +45,152 @@ using namespace hegadb::catalog;
 using namespace hegadb::protocol;
 using namespace hegadb::types;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Test infrastructure
-// ─────────────────────────────────────────────────────────────────────────────
-
 namespace {
 
-/// Stub StorageManager — never called in operator-level tests.
-class DummyStorageManager : public server::storage::StorageManager {
+class InMemoryTestStorageManager : public server::storage::StorageManager {
 public:
+    class Table : public server::storage::EncryptedTable {
+    public:
+        Table(std::string name, std::vector<server::storage::EncryptedBatch> batches)
+            : name_(std::move(name))
+            , batches_(std::move(batches))
+        {
+            for (auto const& b : batches_) {
+                total_rows_ += b.row_count;
+            }
+        }
+
+        std::string const& getName() const override { return name_; }
+
+        std::vector<std::string> getColumnNames() const override
+        {
+            std::vector<std::string> names;
+            if (!batches_.empty()) {
+                for (auto const& [k, _] : batches_.front().columns) {
+                    names.push_back(k);
+                }
+            }
+            return names;
+        }
+
+        void open() override { idx_ = 0; }
+
+        std::optional<server::storage::EncryptedBatch> nextBatch() override
+        {
+            if (idx_ >= batches_.size()) {
+                return std::nullopt;
+            }
+            return batches_[idx_++];
+        }
+
+        void close() override {}
+        size_t getRowCount() const override { return total_rows_; }
+
+    private:
+        std::string name_;
+        std::vector<server::storage::EncryptedBatch> batches_;
+        size_t idx_ = 0;
+        size_t total_rows_ = 0;
+    };
+
+    void addTable(std::string const& name, ExecutionBatch const& exec_batch)
+    {
+        server::storage::EncryptedBatch sb;
+        sb.row_count = exec_batch.getRowCount();
+        for (auto const& col_name : exec_batch.getColumnNames()) {
+            sb.columns.emplace(col_name, exec_batch.getColumn(col_name));
+        }
+        tables_[name] = { std::move(sb) };
+    }
+
     std::unique_ptr<server::storage::EncryptedTable> openTable(
         std::string const& table_name) override
     {
-        throw std::runtime_error("DummyStorageManager: not implemented: " + table_name);
+        auto it = tables_.find(table_name);
+        if (it == tables_.end()) {
+            throw std::runtime_error("Table not found in test storage: " + table_name);
+        }
+        return std::make_unique<Table>(table_name, it->second);
     }
+
+private:
+    std::unordered_map<std::string, std::vector<server::storage::EncryptedBatch>> tables_;
 };
 
-/// Injects a pre-built ExecutionBatch into the operator pipeline.
 class MockScanOperator : public Operator {
 public:
-    explicit MockScanOperator(ExecutionBatch batch)
-        : batch_(std::move(batch)) {}
+    explicit MockScanOperator(std::vector<ExecutionBatch> batches)
+        : batches_(std::move(batches)) {}
 
-    void open(ExecutionContext&) override { returned_ = false; }
+    explicit MockScanOperator(ExecutionBatch batch)
+    {
+        batches_.push_back(std::move(batch));
+    }
+
+    void open(ExecutionContext&) override { idx_ = 0; }
 
     std::optional<ExecutionBatch> next() override
     {
-        if (returned_) return std::nullopt;
-        returned_ = true;
-        return batch_;
+        if (idx_ >= batches_.size()) return std::nullopt;
+        return batches_[idx_++];
     }
 
     void close() override {}
 
 private:
-    ExecutionBatch batch_;
-    bool returned_ = false;
+    std::vector<ExecutionBatch> batches_;
+    size_t idx_ = 0;
 };
 
-} // anonymous namespace
+struct JoinExecutionOutput {
+    ExecutionResult result;
+    std::vector<int64_t> mask;
+};
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Fixture
-// ─────────────────────────────────────────────────────────────────────────────
+} // namespace
 
 class JoinQueryTest : public ::testing::Test {
 protected:
-    // Tables:
-    //   students    : id INTEGER, grade INTEGER
-    //   enrollments : student_id INTEGER, score INTEGER
+    static void SetUpTestSuite()
+    {
+        shared_crypto_context_ = std::make_shared<crypto::OpenFHEContext>();
+        shared_crypto_context_->enableFeatures();
+
+        auto bfv = shared_crypto_context_->getBFVContext();
+        ASSERT_EQ(bfv->GetRingDimension(), 32768u);
+        ASSERT_EQ(bfv->GetCryptoParameters()->GetPlaintextModulus(), 65537u);
+
+        auto kp = bfv->KeyGen();
+        shared_public_key_ = kp.publicKey;
+        shared_secret_key_ = kp.secretKey;
+        bfv->EvalMultKeyGen(shared_secret_key_);
+
+        std::vector<int32_t> rotIdx;
+        int32_t rd = static_cast<int32_t>(bfv->GetRingDimension());
+        for (int32_t s = 1; s <= rd / 2; s *= 2) {
+            rotIdx.push_back(s);
+            rotIdx.push_back(-s);
+        }
+        for (int32_t s = 3; s <= 15; ++s) {
+            if ((s & (s - 1)) != 0) {
+                rotIdx.push_back(s);
+            }
+        }
+        bfv->EvalRotateKeyGen(shared_secret_key_, rotIdx);
+    }
+
+    static void TearDownTestSuite()
+    {
+        if (shared_crypto_context_ && shared_crypto_context_->getBFVContext()) {
+            auto bfv = shared_crypto_context_->getBFVContext();
+            lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalMultKeys(bfv);
+            lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalAutomorphismKeys(bfv);
+        }
+        shared_public_key_.reset();
+        shared_secret_key_.reset();
+        shared_crypto_context_.reset();
+    }
+
     void SetUp() override
     {
         std::vector<ColumnSchema> student_cols = {
@@ -131,65 +207,66 @@ protected:
         tables.emplace("enrollments", TableSchema("enrollments", enrollment_cols));
 
         auto snapshot = std::make_shared<CatalogSnapshot const>(1, std::move(tables));
-        catalog_  = std::make_shared<InMemoryCatalog>(snapshot);
-        storage_  = std::make_shared<DummyStorageManager>();
-
-        crypto_context_ = std::make_shared<crypto::OpenFHEContext>();
-        crypto_context_->enableFeatures();
-
-        auto bfv = bfvCtx();
-        keypair_ = bfv->KeyGen();
-        bfv->EvalMultKeyGen(keypair_.secretKey);
-
-        // Rotation keys covering all shifts used by replicateLeft/Right
-        // and by the comparison polynomial evaluator.
-        std::vector<int32_t> rotIdx;
-        for (int32_t i = 1; i <= 32; ++i) {
-            rotIdx.push_back(i);
-            rotIdx.push_back(-i);
-        }
-        int32_t rd = static_cast<int32_t>(bfv->GetRingDimension());
-        for (int32_t s = 64; s < rd / 2; s *= 2) {
-            rotIdx.push_back(s);
-            rotIdx.push_back(-s);
-        }
-        bfv->EvalRotateKeyGen(keypair_.secretKey, rotIdx);
+        catalog_ = std::make_shared<InMemoryCatalog>(snapshot);
+        storage_ = std::make_shared<InMemoryTestStorageManager>();
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-    lbcrypto::CryptoContext<lbcrypto::DCRTPoly> bfvCtx() const
+    static lbcrypto::CryptoContext<lbcrypto::DCRTPoly> bfvCtx()
     {
-        return crypto_context_->getBFVContext();
+        return shared_crypto_context_->getBFVContext();
     }
 
-    size_t ringDim() const { return bfvCtx()->GetRingDimension(); }
+    static size_t ringDim() { return bfvCtx()->GetRingDimension(); }
 
-    /// Encrypt `data` (zero-padded to ring_dim) as a BFV Integer ciphertext.
-    crypto::OpenFHECiphertext encryptColumn(std::vector<int64_t> const& data) const
+    static int64_t toSigned(int64_t raw)
+    {
+        constexpr int64_t p = 65537;
+        return (raw > p / 2) ? (raw - p) : raw;
+    }
+
+    static crypto::OpenFHECiphertext encryptColumn(std::vector<int64_t> const& data)
     {
         std::vector<int64_t> vec(ringDim(), 0);
         for (size_t i = 0; i < data.size(); ++i) vec[i] = data[i];
         auto pt = bfvCtx()->MakePackedPlaintext(vec);
-        auto ct = bfvCtx()->Encrypt(keypair_.publicKey, pt);
+        auto ct = bfvCtx()->Encrypt(shared_public_key_, pt);
         return { ct, crypto::SchemeType::BFV, types::DataType::Integer };
     }
 
-    /// Encrypt a scalar threshold broadcast to every slot (for WHERE parameters).
-    /// Broadcasting is required so that slot-wise comparisons across the N*M
-    /// replicated batch all use the same threshold value.
-    std::string serializeParam(int64_t threshold) const
+    static std::string serializeParam(int64_t threshold)
     {
         std::vector<int64_t> vec(ringDim(), threshold);
         auto pt = bfvCtx()->MakePackedPlaintext(vec);
-        auto ct = bfvCtx()->Encrypt(keypair_.publicKey, pt);
+        auto ct = bfvCtx()->Encrypt(shared_public_key_, pt);
         crypto::OpenFHECiphertext wrapper(ct, crypto::SchemeType::BFV, types::DataType::Integer);
         return wrapper.serialize();
     }
 
-    ExecutionBatch makeStudentBatch(
+    static std::vector<int64_t> decryptSlots(
+        lbcrypto::Ciphertext<lbcrypto::DCRTPoly> const& ct,
+        size_t count)
+    {
+        lbcrypto::Plaintext pt;
+        bfvCtx()->Decrypt(shared_secret_key_, ct, &pt);
+        auto raw = pt->GetPackedValue();
+        std::vector<int64_t> out;
+        out.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            out.push_back(toSigned(raw[i]));
+        }
+        return out;
+    }
+
+    static std::vector<int64_t> decryptColumn(
+        ExecutionBatch const& batch,
+        std::string const& col_name)
+    {
+        return decryptSlots(batch.getColumn(col_name).getCiphertext(), batch.getRowCount());
+    }
+
+    static ExecutionBatch makeStudentBatch(
         std::vector<int64_t> const& id_vals,
-        std::vector<int64_t> const& grade_vals) const
+        std::vector<int64_t> const& grade_vals)
     {
         ExecutionBatch b;
         b.setRowCount(id_vals.size());
@@ -198,9 +275,9 @@ protected:
         return b;
     }
 
-    ExecutionBatch makeEnrollmentBatch(
+    static ExecutionBatch makeEnrollmentBatch(
         std::vector<int64_t> const& student_id_vals,
-        std::vector<int64_t> const& score_vals) const
+        std::vector<int64_t> const& score_vals)
     {
         ExecutionBatch b;
         b.setRowCount(student_id_vals.size());
@@ -209,8 +286,7 @@ protected:
         return b;
     }
 
-    /// Canonical join condition: students.id = enrollments.student_id
-    ExprPtr makeJoinCondition() const
+    static ExprPtr makeJoinCondition()
     {
         return std::make_shared<Expr>(planner::ComparisonExpr{
             std::make_shared<Expr>(planner::ColumnRefExpr{ "students",    "id"         }),
@@ -219,21 +295,20 @@ protected:
         });
     }
 
-    /// WHERE <col_name> <op> param[param_idx]
-    ExprPtr makeWhere(
+    static ExprPtr makeWhere(
         std::string const& col_name,
         operations::ComparisonOp op,
-        uint32_t param_idx = 0) const
+        uint32_t param_idx = 0,
+        std::string const& table_name = "")
     {
         return std::make_shared<Expr>(planner::ComparisonExpr{
-            std::make_shared<Expr>(planner::ColumnRefExpr{ "", col_name }),
+            std::make_shared<Expr>(planner::ColumnRefExpr{ table_name, col_name }),
             op,
             std::make_shared<Expr>(planner::ParameterRefExpr{ param_idx }),
         });
     }
 
-    /// left_pred AND right_pred
-    ExprPtr makeAndWhere(ExprPtr left_pred, ExprPtr right_pred) const
+    static ExprPtr makeAndWhere(ExprPtr left_pred, ExprPtr right_pred)
     {
         return std::make_shared<Expr>(planner::LogicalExpr{
             std::move(left_pred),
@@ -242,20 +317,12 @@ protected:
         });
     }
 
-    /// Build and run a Projection -> [Filter] -> Join plan.
-    /// Returns the first N*M slots of the decrypted combined mask.
-    ///
-    /// @param where_pred  nullptr to omit the FilterOperator
-    /// @param params      list of (parameter_index, plaintext_threshold) pairs
-    std::vector<int64_t> runJoinQuery(
+    JoinExecutionOutput runJoinQuery(
         ExecutionBatch left_batch,
         ExecutionBatch right_batch,
         ExprPtr where_pred,
         std::vector<std::pair<uint32_t, int64_t>> const& params = {})
     {
-        size_t N = left_batch.getRowCount();
-        size_t M = right_batch.getRowCount();
-
         std::unique_ptr<Operator> tree =
             std::make_unique<JoinOperator>(
                 std::make_unique<MockScanOperator>(std::move(left_batch)),
@@ -267,7 +334,6 @@ protected:
             tree = std::make_unique<FilterOperator>(std::move(tree), where_pred);
         }
 
-        // Empty column list = keep all (wildcard projection)
         tree = std::make_unique<ProjectionOperator>(
             std::move(tree), std::vector<std::string>{});
 
@@ -275,7 +341,7 @@ protected:
         plan.setRoot(std::move(tree));
 
         ExecutionContext context(
-            catalog_, storage_, crypto_context_, RESULT_MODE_ROWS_AND_MASK);
+            catalog_, storage_, shared_crypto_context_, RESULT_MODE_ROWS_AND_MASK);
 
         for (auto const& [idx, val] : params) {
             context.getParameters().addParameter(idx, serializeParam(val));
@@ -283,27 +349,25 @@ protected:
 
         ExecutionEngine engine;
         auto result = engine.execute(plan, context);
-
         EXPECT_TRUE(result.hasMask());
 
-        lbcrypto::Plaintext pt;
-        bfvCtx()->Decrypt(
-            keypair_.secretKey,
-            result.getEncryptedMask().getCiphertext().getCiphertext(),
-            &pt);
+        size_t row_count = result.getTotalRowCount();
+        auto mask = decryptSlots(
+            result.getEncryptedMask().getCiphertext().getCiphertext(), row_count);
 
-        auto raw = pt->GetPackedValue();
-        return { raw.begin(), raw.begin() + static_cast<ptrdiff_t>(N * M) };
+        return { std::move(result), std::move(mask) };
     }
 
-    std::shared_ptr<Catalog>                 catalog_;
-    std::shared_ptr<crypto::OpenFHEContext>  crypto_context_;
-    std::shared_ptr<storage::StorageManager> storage_;
-    lbcrypto::KeyPair<lbcrypto::DCRTPoly>   keypair_;
+    static inline std::shared_ptr<crypto::OpenFHEContext> shared_crypto_context_;
+    static inline lbcrypto::PublicKey<lbcrypto::DCRTPoly>  shared_public_key_;
+    static inline lbcrypto::PrivateKey<lbcrypto::DCRTPoly> shared_secret_key_;
+
+    std::shared_ptr<Catalog>                     catalog_;
+    std::shared_ptr<InMemoryTestStorageManager>  storage_;
 };
 
 // =============================================================================
-// 1-3  Planner tests — structural correctness (no crypto execution)
+// 1-3  Planner tests — structural correctness
 // =============================================================================
 
 TEST_F(JoinQueryTest, PlanJoinQuerySuccessfully)
@@ -386,225 +450,286 @@ TEST_F(JoinQueryTest, PlanJoinThrowsOnNonExistentTable)
 }
 
 // =============================================================================
-// 4-8  JoinOperator — mask correctness (no WHERE)
-//
-//  Data: students(N=2) id=[10,20] grade=[90,70]
-//        enrollments(M=2) student_id=[10,20] score=[50,80]
-//
-//  Slot layout  j*N+i:
-//    j=0, i=0 -> id=10 vs sid=10 -> MATCH  slot 0
-//    j=0, i=1 -> id=20 vs sid=10 -> no     slot 1
-//    j=1, i=0 -> id=10 vs sid=20 -> no     slot 2
-//    j=1, i=1 -> id=20 vs sid=20 -> MATCH  slot 3
-//
-//  Expected join mask: [1, 0, 0, 1]
+// 4.  Extract & Broadcast unit verification across all N = 32768 slots
 // =============================================================================
 
-TEST_F(JoinQueryTest, JoinMaskTwoByTwo_PartialMatch)
+TEST_F(JoinQueryTest, ExtractAndBroadcast_ReplicatesSlotsAcrossFullRing)
 {
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {10, 20}, {90, 70}),
-        makeEnrollmentBatch( {10, 20}, {50, 80}),
-        nullptr);
+    auto ctx = bfvCtx();
+    auto col_ct = encryptColumn({ 10, -42, 0, 127, -128 }).getCiphertext();
 
-    ASSERT_GE(mask.size(), 4u);
-    EXPECT_EQ(mask[0], 1);   // id=10 == student_id=10
-    EXPECT_EQ(mask[1], 0);
-    EXPECT_EQ(mask[2], 0);
-    EXPECT_EQ(mask[3], 1);   // id=20 == student_id=20
-}
+    auto make_basis = [&](size_t idx) {
+        std::vector<int64_t> b(ringDim(), 0);
+        b[idx] = 1;
+        return ctx->MakePackedPlaintext(b);
+    };
 
-TEST_F(JoinQueryTest, JoinMaskAllZeroWhenNoRowsMatch)
-{
-    // No student id appears in enrollment.student_id
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {1, 2}, {90, 70}),
-        makeEnrollmentBatch( {3, 4}, {50, 80}),
-        nullptr);
-
-    ASSERT_GE(mask.size(), 4u);
-    for (size_t i = 0; i < 4; ++i) {
-        EXPECT_EQ(mask[i], 0) << "Expected no match at slot " << i;
+    for (auto [slot, expected] : std::vector<std::pair<size_t, int64_t>>{
+             { 0, 10 }, { 1, -42 }, { 3, 127 }, { 4, -128 } }) {
+        auto bcast = JoinOperator::extractAndBroadcast(col_ct, slot, make_basis(slot), ctx);
+        lbcrypto::Plaintext pt;
+        ctx->Decrypt(shared_secret_key_, bcast, &pt);
+        auto vals = pt->GetPackedValue();
+        EXPECT_EQ(toSigned(vals[0]), expected);
+        EXPECT_EQ(toSigned(vals[1]), expected);
+        EXPECT_EQ(toSigned(vals[16384]), expected);
+        EXPECT_EQ(toSigned(vals[32767]), expected);
     }
 }
 
-TEST_F(JoinQueryTest, JoinMaskOneByOne_MatchingRows)
+// =============================================================================
+// 5-9.  Fact-A / Reference-B JoinOperator correctness
+// =============================================================================
+
+TEST_F(JoinQueryTest, Join_LargerLeftIsFactTable_MaterializesMatchedColsAndMask)
 {
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {42}, {88}),
-        makeEnrollmentBatch( {42}, {75}),
+    // Fact Table A = students (4 rows), Reference Table B = enrollments (2 rows)
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30, 40 }, { 90, 70, 85, 60 }),
+        makeEnrollmentBatch( { 20, 40 },         { 55, 99 }),
         nullptr);
 
-    ASSERT_GE(mask.size(), 1u);
-    EXPECT_EQ(mask[0], 1);
+    ASSERT_EQ(out.result.getTotalRowCount(), 4u);
+    ASSERT_EQ(out.mask, (std::vector<int64_t>{ 0, 1, 0, 1 }));
+
+    auto const& batch = out.result.getBatches().front();
+    EXPECT_EQ(decryptColumn(batch, "students.grade"), (std::vector<int64_t>{ 90, 70, 85, 60 }));
+    EXPECT_EQ(decryptColumn(batch, "enrollments.score"), (std::vector<int64_t>{ 0, 55, 0, 99 }));
 }
 
-TEST_F(JoinQueryTest, JoinBatchHasQualifiedAndUnqualifiedColumns)
+TEST_F(JoinQueryTest, Join_LargerRightIsFactTable_DynamicOrdering)
 {
-    // After join, columns must be accessible via both "table.col" and "col".
+    // Reference Table B = students (2 rows), Fact Table A = enrollments (4 rows)
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20 },         { 90, 70 }),
+        makeEnrollmentBatch( { 10, 30, 20, 10 }, { 50, 60, 80, 95 }),
+        nullptr);
+
+    ASSERT_EQ(out.result.getTotalRowCount(), 4u);
+    ASSERT_EQ(out.mask, (std::vector<int64_t>{ 1, 0, 1, 1 }));
+
+    auto const& batch = out.result.getBatches().front();
+    EXPECT_EQ(decryptColumn(batch, "enrollments.score"), (std::vector<int64_t>{ 50, 60, 80, 95 }));
+    EXPECT_EQ(decryptColumn(batch, "students.grade"),    (std::vector<int64_t>{ 90, 0, 70, 90 }));
+}
+
+TEST_F(JoinQueryTest, Join_AllZeroMaskWhenNoRowsMatch)
+{
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 1, 2, 3 }, { 90, 70, 80 }),
+        makeEnrollmentBatch( { 4, 5 },    { 50, 80 }),
+        nullptr);
+
+    ASSERT_EQ(out.result.getTotalRowCount(), 3u);
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 0, 0, 0 }));
+    EXPECT_EQ(decryptColumn(out.result.getBatches().front(), "enrollments.score"),
+              (std::vector<int64_t>{ 0, 0, 0 }));
+}
+
+TEST_F(JoinQueryTest, Join_PreservesNegativeAndZeroValuesViaRowsAndMask)
+{
+    // Keys and payloads use full [-128, 127] range, including real 0 payloads.
+    // Unmatched slot 3 also yields 0 in score, but mask[3] == 0 distinguishes it from slot 1 (mask[1] == 1).
+    auto out = runJoinQuery(
+        makeStudentBatch(    { -128, -1, 127, 50 }, { -10, 0, 127, 40 }),
+        makeEnrollmentBatch( { -128, -1, 127 },     { -128, 0, 127 }),
+        nullptr);
+
+    ASSERT_EQ(out.result.getTotalRowCount(), 4u);
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 1, 1, 1, 0 }));
+
+    auto const& batch = out.result.getBatches().front();
+    EXPECT_EQ(decryptColumn(batch, "students.grade"),    (std::vector<int64_t>{ -10, 0, 127, 40 }));
+    EXPECT_EQ(decryptColumn(batch, "enrollments.score"), (std::vector<int64_t>{ -128, 0, 127, 0 }));
+}
+
+TEST_F(JoinQueryTest, Join_BatchHasQualifiedAndUnqualifiedColumns)
+{
     auto left_scan  = std::make_unique<MockScanOperator>(
-        makeStudentBatch({10, 20}, {90, 70}));
+        makeStudentBatch({ 10, 20, 30 }, { 90, 70, 60 }));
     auto right_scan = std::make_unique<MockScanOperator>(
-        makeEnrollmentBatch({10, 20}, {50, 80}));
+        makeEnrollmentBatch({ 10, 20 }, { 50, 80 }));
 
     JoinOperator join_op(
         std::move(left_scan), std::move(right_scan),
         "students", "enrollments",
         makeJoinCondition());
 
-    ExecutionContext ctx(catalog_, storage_, crypto_context_, RESULT_MODE_ROWS_AND_MASK);
+    ExecutionContext ctx(catalog_, storage_, shared_crypto_context_, RESULT_MODE_ROWS_AND_MASK);
     join_op.open(ctx);
     auto batch_opt = join_op.next();
     ASSERT_TRUE(batch_opt.has_value());
     auto& b = *batch_opt;
 
-    // Qualified
     EXPECT_TRUE(b.hasColumn("students.id"));
     EXPECT_TRUE(b.hasColumn("students.grade"));
     EXPECT_TRUE(b.hasColumn("enrollments.student_id"));
     EXPECT_TRUE(b.hasColumn("enrollments.score"));
-    // Unqualified
     EXPECT_TRUE(b.hasColumn("id"));
     EXPECT_TRUE(b.hasColumn("grade"));
     EXPECT_TRUE(b.hasColumn("student_id"));
     EXPECT_TRUE(b.hasColumn("score"));
 
-    join_op.close();
-}
-
-TEST_F(JoinQueryTest, JoinRowCountIsNTimesM)
-{
-    // 3 left rows x 4 right rows = 12 joined rows
-    auto left_scan  = std::make_unique<MockScanOperator>(
-        makeStudentBatch({1, 2, 3}, {90, 80, 70}));
-    auto right_scan = std::make_unique<MockScanOperator>(
-        makeEnrollmentBatch({1, 2, 3, 4}, {60, 70, 80, 90}));
-
-    JoinOperator join_op(
-        std::move(left_scan), std::move(right_scan),
-        "students", "enrollments",
-        makeJoinCondition());
-
-    ExecutionContext ctx(catalog_, storage_, crypto_context_, RESULT_MODE_ROWS_AND_MASK);
-    join_op.open(ctx);
-    auto batch_opt = join_op.next();
-    ASSERT_TRUE(batch_opt.has_value());
-    EXPECT_EQ(batch_opt->getRowCount(), 12u);
+    EXPECT_FALSE(join_op.next().has_value());
     join_op.close();
 }
 
 // =============================================================================
-// 9-13  ExecutionEngine — join + WHERE combined mask
-//
-//  Data: students(N=2) id=[10,20] grade=[90,70]
-//        enrollments(M=2) student_id=[10,20] score=[50,80]
-//
-//  Replicated grade in joined batch   slots[j*2+i]: [90, 70, 90, 70]
-//  Replicated score in joined batch   slots[j*2+i]: [50, 50, 80, 80]
-//  Join mask                                       : [ 1,  0,  0,  1]
-//
-//  Matched pairs:
-//    slot 0: student id=10, grade=90, score=50
-//    slot 3: student id=20, grade=70, score=80
+// 10-15.  Join + WHERE pushdown (A-side, B-side, compound AND/LT/GT/EQ)
 // =============================================================================
 
-// 9. WHERE grade > 80
-//    Filter mask: grade>80 -> [1,0,1,0]
-//    Combined   : AND with join mask [1,0,0,1] -> [1,0,0,0]
-//    Survivor   : slot 0 (grade=90>80, id=10 matched sid=10)
-TEST_F(JoinQueryTest, JoinWhereOnLeftColumn)
+TEST_F(JoinQueryTest, Join_WhereOnFactTable)
 {
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {10, 20}, {90, 70}),
-        makeEnrollmentBatch( {10, 20}, {50, 80}),
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30 }, { 90, 70, 95 }),
+        makeEnrollmentBatch( { 10, 20 },     { 50, 80 }),
         makeWhere("grade", operations::ComparisonOp::GT, 0),
-        { {0, 80} });
+        { { 0, 80 } });
 
-    ASSERT_GE(mask.size(), 4u);
-    EXPECT_EQ(mask[0], 1);   // grade=90 > 80 AND join match -> survives
-    EXPECT_EQ(mask[1], 0);
-    EXPECT_EQ(mask[2], 0);
-    EXPECT_EQ(mask[3], 0);   // grade=70 > 80 fails -> killed by filter
+    // Joins match slots 0 (id=10, grade=90>80 -> 1) and 1 (id=20, grade=70>80 -> 0)
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 1, 0, 0 }));
+    EXPECT_EQ(decryptColumn(out.result.getBatches().front(), "enrollments.score"),
+              (std::vector<int64_t>{ 50, 80, 0 }));
 }
 
-// 10. WHERE score > 60
-//     Filter mask: score>60 -> [0,0,1,1]
-//     Combined   : AND with join mask [1,0,0,1] -> [0,0,0,1]
-//     Survivor   : slot 3 (score=80>60, id=20 matched sid=20)
-TEST_F(JoinQueryTest, JoinWhereOnRightColumn)
+TEST_F(JoinQueryTest, Join_WhereOnReferenceTable)
 {
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {10, 20}, {90, 70}),
-        makeEnrollmentBatch( {10, 20}, {50, 80}),
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30 }, { 90, 70, 85 }),
+        makeEnrollmentBatch( { 10, 20 },     { 50, 80 }),
         makeWhere("score", operations::ComparisonOp::GT, 0),
-        { {0, 60} });
+        { { 0, 60 } });
 
-    ASSERT_GE(mask.size(), 4u);
-    EXPECT_EQ(mask[0], 0);   // score=50 > 60 fails -> killed by filter
-    EXPECT_EQ(mask[1], 0);
-    EXPECT_EQ(mask[2], 0);
-    EXPECT_EQ(mask[3], 1);   // score=80 > 60 AND join match -> survives
+    // Only enrollment (20, score=80 > 60) survives reference-side filter
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 0, 1, 0 }));
+    EXPECT_EQ(decryptColumn(out.result.getBatches().front(), "enrollments.score"),
+              (std::vector<int64_t>{ 0, 80, 0 }));
 }
 
-// 11. WHERE grade > 100 — impossible threshold, no grade exceeds 100
-//     Filter mask: all 0
-//     Combined   : all 0 (filter kills even the join matches)
-TEST_F(JoinQueryTest, JoinWhereEliminatesAllJoinMatches)
+TEST_F(JoinQueryTest, Join_WhereCompoundAndOnBothTables)
 {
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {10, 20}, {90, 70}),
-        makeEnrollmentBatch( {10, 20}, {50, 80}),
-        makeWhere("grade", operations::ComparisonOp::GT, 0),
-        { {0, 100} });
-
-    ASSERT_GE(mask.size(), 4u);
-    for (size_t i = 0; i < 4; ++i) {
-        EXPECT_EQ(mask[i], 0)
-            << "Expected 0 at slot " << i << " (WHERE grade>100 is never true)";
-    }
-}
-
-// 12. WHERE grade > 50 — all grades (90, 70) exceed 50
-//     Filter mask: all 1
-//     Combined   : same as join mask [1,0,0,1]
-TEST_F(JoinQueryTest, JoinWherePreservesAllJoinMatches)
-{
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {10, 20}, {90, 70}),
-        makeEnrollmentBatch( {10, 20}, {50, 80}),
-        makeWhere("grade", operations::ComparisonOp::GT, 0),
-        { {0, 50} });
-
-    ASSERT_GE(mask.size(), 4u);
-    EXPECT_EQ(mask[0], 1);   // join match, grade>50
-    EXPECT_EQ(mask[1], 0);   // no join match
-    EXPECT_EQ(mask[2], 0);   // no join match
-    EXPECT_EQ(mask[3], 1);   // join match, grade>50
-}
-
-// 13. WHERE grade > 80 AND score > 60
-//     grade>80 filter mask : [1, 0, 1, 0]
-//     score>60 filter mask : [0, 0, 1, 1]
-//     AND filter mask      : [0, 0, 1, 0]
-//     join mask            : [1, 0, 0, 1]
-//     combined (AND)       : [0, 0, 0, 0]
-//     No pair satisfies both WHERE conditions AND the join key.
-TEST_F(JoinQueryTest, JoinAndWhereCompoundPredicate)
-{
+    // Both tables have 3 rows vs 2 rows, test A-side + B-side AND split within depth 20
     ExprPtr grade_gt_80 = makeWhere("grade", operations::ComparisonOp::GT, 0);
     ExprPtr score_gt_60 = makeWhere("score", operations::ComparisonOp::GT, 1);
     ExprPtr compound    = makeAndWhere(grade_gt_80, score_gt_60);
 
-    auto mask = runJoinQuery(
-        makeStudentBatch(    {10, 20}, {90, 70}),
-        makeEnrollmentBatch( {10, 20}, {50, 80}),
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30 }, { 90, 70, 88 }),
+        makeEnrollmentBatch( { 10, 30 },     { 50, 80 }),
         compound,
-        { {0, 80}, {1, 60} });
+        { { 0, 80 }, { 1, 60 } });
 
-    ASSERT_GE(mask.size(), 4u);
-    for (size_t i = 0; i < 4; ++i) {
-        EXPECT_EQ(mask[i], 0)
-            << "Expected 0 at slot " << i
-            << " (no pair satisfies grade>80 AND score>60 AND join key)";
-    }
+    // slot 0: id=10 matched sid=10, grade=90>80, but score=50<=60 -> 0
+    // slot 1: id=20 no match -> 0
+    // slot 2: id=30 matched sid=30, grade=88>80 AND score=80>60 -> 1
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 0, 0, 1 }));
+}
+
+TEST_F(JoinQueryTest, Join_WhereCompoundAndChainWithRangeAndEq)
+{
+    // Exercises depth-20 margin: Join EQ (16) + LT/GT/EQ AND chain on Fact Table A
+    ExprPtr p1 = makeWhere("grade", operations::ComparisonOp::GT, 0);
+    ExprPtr p2 = makeWhere("grade", operations::ComparisonOp::LT, 1);
+    ExprPtr p3 = makeWhere("id",    operations::ComparisonOp::EQ, 2);
+    ExprPtr compound = makeAndWhere(makeAndWhere(p1, p2), p3);
+
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30, 40 }, { 90, 75, 110, 40 }),
+        makeEnrollmentBatch( { 10, 20, 30 },     { 50, 80, 90 }),
+        compound,
+        { { 0, 50 }, { 1, 100 }, { 2, 20 } });
+
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 0, 1, 0, 0 }));
+}
+
+TEST_F(JoinQueryTest, Join_WhereEliminatesAllMatches)
+{
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30 }, { 90, 70, 60 }),
+        makeEnrollmentBatch( { 10, 20 },     { 50, 80 }),
+        makeWhere("grade", operations::ComparisonOp::GT, 0),
+        { { 0, 100 } });
+
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 0, 0, 0 }));
+}
+
+TEST_F(JoinQueryTest, Join_WherePreservesAllMatches)
+{
+    auto out = runJoinQuery(
+        makeStudentBatch(    { 10, 20, 30 }, { 90, 70, 60 }),
+        makeEnrollmentBatch( { 10, 20 },     { 50, 80 }),
+        makeWhere("grade", operations::ComparisonOp::GT, 0),
+        { { 0, 50 } });
+
+    EXPECT_EQ(out.mask, (std::vector<int64_t>{ 1, 1, 0 }));
+}
+
+// =============================================================================
+// 16.  QueryExecutor end-to-end JOIN + WHERE execution
+// =============================================================================
+
+TEST_F(JoinQueryTest, QueryExecutor_ExecutesJoinWithWhereEndToEnd)
+{
+    storage_->addTable("students",    makeStudentBatch(    { 10, 20, 30 }, { 90, 70, 88 }));
+    storage_->addTable("enrollments", makeEnrollmentBatch( { 10, 30 },     { 50, 80 }));
+
+    ExecuteQuery req;
+    req.mutable_protocol_version()->set_major(1);
+    req.mutable_protocol_version()->set_minor(0);
+    req.mutable_request_id()->set_value("join-e2e-001");
+    req.set_result_mode(RESULT_MODE_ROWS_AND_MASK);
+
+    auto* sel = req.mutable_statement()->mutable_select_statement();
+    sel->mutable_from_table()->set_table("students");
+    auto* p1 = sel->add_projections();
+    p1->mutable_column_ref()->set_table("students");
+    p1->mutable_column_ref()->set_column("grade");
+    auto* p2 = sel->add_projections();
+    p2->mutable_column_ref()->set_table("enrollments");
+    p2->mutable_column_ref()->set_column("score");
+
+    auto* join = sel->add_joins();
+    join->mutable_right_table()->set_table("enrollments");
+    auto* cond = join->mutable_condition()->mutable_comparison_expr();
+    cond->set_operator_(COMPARISON_OP_EQ);
+    cond->mutable_left()->mutable_column_ref()->set_table("students");
+    cond->mutable_left()->mutable_column_ref()->set_column("id");
+    cond->mutable_right()->mutable_column_ref()->set_table("enrollments");
+    cond->mutable_right()->mutable_column_ref()->set_column("student_id");
+
+    // WHERE students.grade > $0 AND enrollments.score > $1
+    auto* w_and = sel->mutable_where()->mutable_logical_expr();
+    w_and->set_operator_(LOGICAL_OP_AND);
+    auto* wl = w_and->mutable_left()->mutable_comparison_expr();
+    wl->set_operator_(COMPARISON_OP_GT);
+    wl->mutable_left()->mutable_column_ref()->set_table("students");
+    wl->mutable_left()->mutable_column_ref()->set_column("grade");
+    wl->mutable_right()->mutable_parameter_ref()->set_parameter_index(0);
+    auto* wr = w_and->mutable_right()->mutable_comparison_expr();
+    wr->set_operator_(COMPARISON_OP_GT);
+    wr->mutable_left()->mutable_column_ref()->set_table("enrollments");
+    wr->mutable_left()->mutable_column_ref()->set_column("score");
+    wr->mutable_right()->mutable_parameter_ref()->set_parameter_index(1);
+
+    auto* param0 = req.add_parameters();
+    param0->set_index(0);
+    param0->set_ciphertext(serializeParam(80));
+    auto* param1 = req.add_parameters();
+    param1->set_index(1);
+    param1->set_ciphertext(serializeParam(60));
+
+    QueryExecutor executor(catalog_, storage_, shared_crypto_context_);
+    auto result = executor.execute(req);
+
+    ASSERT_EQ(result.getResultMode(), RESULT_MODE_ROWS_AND_MASK);
+    ASSERT_EQ(result.getTotalRowCount(), 3u);
+    ASSERT_TRUE(result.hasMask());
+
+    auto mask = decryptSlots(
+        result.getEncryptedMask().getCiphertext().getCiphertext(), 3);
+    EXPECT_EQ(mask, (std::vector<int64_t>{ 0, 0, 1 }));
+
+    auto const& batch = result.getBatches().front();
+    EXPECT_EQ(decryptColumn(batch, "students.grade"),    (std::vector<int64_t>{ 90, 70, 88 }));
+    EXPECT_EQ(decryptColumn(batch, "enrollments.score"), (std::vector<int64_t>{ 0, 0, 80 }));
 }

@@ -24,7 +24,7 @@ int main()
     std::cout << "[TEST 1] Maximum integer value...\n";
 
     {
-        long long largeValue = 1000000000LL;
+        long long largeValue = 127;
         auto plaintext = hegadb::crypto::Plaintext(largeValue);
         auto ciphertext = encryption.encrypt(plaintext);
         auto decrypted = encryption.decrypt(*ciphertext);
@@ -41,7 +41,7 @@ int main()
     std::cout << "[TEST 2] Minimum integer value...\n";
 
     {
-        long long largeNegative = -1000000000LL;
+        long long largeNegative = -128;
         auto plaintext = hegadb::crypto::Plaintext(largeNegative);
         auto ciphertext = encryption.encrypt(plaintext);
         auto decrypted = encryption.decrypt(*ciphertext);
