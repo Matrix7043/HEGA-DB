@@ -2,16 +2,16 @@
 //
 // Value is the one type every cell in a table has. These tests pin down:
 //   - the exact alternatives and their order (compile time),
-//   - typeOf: which project DataType each alternative maps to,
+//   - the engine's OWN DataType enum (independent of hegadb::types),
+//   - typeOf: which DataType each alternative maps to,
 //   - which literals land in which alternative (the variant's converting
 //     constructor has surprising rules; see learncpp 10.4),
 //   - isNumeric,
 //   - numericAsDouble: the one documented int -> double conversion,
 //   - toString: an exact, unambiguous text form used in test messages.
 
+#include <hegadb/plaintext_query_engine/DataType.h>
 #include <hegadb/plaintext_query_engine/Value.h>
-
-#include <hegadb/types/DataType.h>
 
 #include <gtest/gtest.h>
 
@@ -23,12 +23,12 @@
 #include <utility>
 #include <variant>
 
+using hegadb::plaintext::DataType;
 using hegadb::plaintext::isNumeric;
 using hegadb::plaintext::numericAsDouble;
 using hegadb::plaintext::toString;
 using hegadb::plaintext::typeOf;
 using hegadb::plaintext::Value;
-using hegadb::types::DataType;
 
 namespace {
 
@@ -41,8 +41,14 @@ namespace {
 static_assert(std::is_same_v<Value, std::variant<std::int64_t, std::string, bool, double>>,
     "Value must be using Value = std::variant<std::int64_t, std::string, bool, double>");
 
+// The engine owns its DataType: a scoped enum (learncpp 13.6) in
+// hegadb::plaintext, so it never silently converts to an integer.
+static_assert(std::is_enum_v<DataType>, "DataType must be an enum");
+static_assert(!std::is_convertible_v<DataType, int>,
+    "DataType must be an enum class (scoped), not a plain enum");
+
 static_assert(std::is_same_v<decltype(typeOf(std::declval<Value const&>())), DataType>,
-    "typeOf must return hegadb::types::DataType");
+    "typeOf must return hegadb::plaintext::DataType");
 static_assert(std::is_same_v<decltype(toString(std::declval<Value const&>())), std::string>,
     "toString must return std::string");
 static_assert(std::is_same_v<decltype(isNumeric(std::declval<Value const&>())), bool>,
@@ -80,7 +86,7 @@ TEST(ValueTypeOfTest, BooleanMapsToBoolean)
 
 TEST(ValueTypeOfTest, DoubleMapsToFloat)
 {
-    // The project calls it Float; the engine stores it as double.
+    // The type is called Float; the engine stores it as double.
     EXPECT_EQ(typeOf(Value { 2.5 }), DataType::Float);
 }
 
