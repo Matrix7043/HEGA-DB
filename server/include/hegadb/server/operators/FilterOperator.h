@@ -38,6 +38,17 @@ public:
     execution::EncryptedMask getAccumulatedMask() const;
 
     /**
+     * @brief Get the predicate expression
+     */
+    planner::ExprPtr const& getPredicate() const { return predicate_; }
+
+    /**
+     * @brief Bypass predicate evaluation (when pushed into child JoinOperator)
+     */
+    void setBypass(bool bypass) { bypass_ = bypass; }
+    bool isBypassed() const { return bypass_; }
+
+    /**
      * @brief Get the child operator
      */
     Operator* getChild() const { return child_.get(); }
@@ -47,6 +58,7 @@ private:
     planner::ExprPtr predicate_;
     execution::ExecutionContext* context_ = nullptr;
     std::unique_ptr<execution::EncryptedMask> accumulated_mask_;
+    bool bypass_ = false;
 };
 
 } // namespace hegadb::server::operators

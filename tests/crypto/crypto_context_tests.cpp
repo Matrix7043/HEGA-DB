@@ -87,19 +87,41 @@ int main(){
     }
 
     // ========================================
-    // Test 5: Evaluation key generation
+    // Test 5: Evaluation key generation and ±16384 rotation
     // ========================================
 
-    std::cout << "[TEST 5] Evaluation key generation...\n";
+    std::cout << "[TEST 5] Evaluation key generation and ±16384 rotation...\n";
 
     {
         hegadb::crypto::OpenFHEContext context;
-        hegadb::crypto::KeyManager keyManager(context);
+        auto bfv = context.getBFVContext();
+        assert(bfv->GetRingDimension() == 32768);
+        assert(bfv->GetCryptoParameters()->GetPlaintextModulus() == 65537);
+        auto rlwe = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRLWE<lbcrypto::DCRTPoly>>(
+            bfv->GetCryptoParameters());
+        assert(rlwe != nullptr);
+        assert(rlwe->GetMultiplicativeDepth() == 20);
 
+        hegadb::crypto::KeyManager keyManager(context);
         keyManager.generateKeys();
         keyManager.generateEvaluationKeys();
 
-        std::cout << "  PASS: Evaluation keys generated\n";
+        std::vector<int64_t> slots(32768, 0);
+        slots[0] = 42;
+        slots[16384] = -17;
+        auto pt = bfv->MakePackedPlaintext(slots);
+        auto ct = bfv->Encrypt(keyManager.getBFVPublicKey(), pt);
+
+        auto rot_right = bfv->EvalRotate(ct, -16384);
+        auto rot_left = bfv->EvalRotate(ct, 16384);
+
+        lbcrypto::Plaintext pt_r, pt_l;
+        bfv->Decrypt(keyManager.getBFVPrivateKey(), rot_right, &pt_r);
+        bfv->Decrypt(keyManager.getBFVPrivateKey(), rot_left, &pt_l);
+        assert(pt_r->GetPackedValue()[16384] == 42);
+        assert(pt_l->GetPackedValue()[0] == -17);
+
+        std::cout << "  PASS: Evaluation keys and ±16384 rotations verified (N=32768, depth=20)\n";
     }
 
     // ========================================

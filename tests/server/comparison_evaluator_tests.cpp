@@ -64,6 +64,13 @@ protected:
         evaluator_ = std::make_unique<ComparisonEvaluator>(*context_);
     }
 
+    void TearDown() override
+    {
+        if (bfv_ctx_) {
+            lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalMultKeys(bfv_ctx_);
+        }
+    }
+
     /// Encrypt a single scalar; slot 0 holds the value, rest are 0.
     OpenFHECiphertext encryptScalar(int64_t v)
     {

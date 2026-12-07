@@ -359,7 +359,7 @@ public:
 
             SegmentMetadata seg_meta;
             seg_meta.file = col.name + ".seg";
-            seg_meta.poly_N = 16384;
+            seg_meta.poly_N = 32768;
             seg_meta.param_scale_or_p = is_bfv ? 65537 : (1ULL << 40);
             seg_meta.rows_per_block = 0;
             seg_meta.total_blocks = 0;
@@ -374,7 +374,7 @@ public:
             }
             seg_header.version = 1;
             seg_header.column_count = 1;
-            seg_header.poly_degree_N = 16384;
+            seg_header.poly_degree_N = 32768;
             seg_header.modulus_count_L = 1;
             seg_header.rows_per_block = 0;
             seg_header.param_scale_or_p = is_bfv ? 65537 : (1ULL << 40);

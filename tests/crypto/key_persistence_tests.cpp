@@ -350,6 +350,52 @@ TEST_F(KeyPersistenceTest, FallbackWhenSaveFails) {
 }
 
 // ============================================================================
+// Test 10: Rotation and EvalMult Keys Persist Across Cache Clear and Reload
+// ============================================================================
+
+TEST_F(KeyPersistenceTest, RotationAndEvalMultKeysPersistAcrossSessions) {
+    std::cout << "[TEST] Rotation and EvalMult keys persist across sessions...\n";
+
+    {
+        hegadb::crypto::OpenFHEContext ctx1;
+        hegadb::crypto::KeyManager km1(ctx1);
+        km1.generateKeys();
+        km1.generateEvaluationKeys();
+        km1.saveKeys(test_dir_);
+        EXPECT_TRUE(std::filesystem::exists(test_dir_ / "bfv_eval_mult_key.bin"));
+        EXPECT_TRUE(std::filesystem::exists(test_dir_ / "bfv_eval_rotate_key.bin"));
+    }
+
+    // Clear OpenFHE global eval key caches to simulate fresh server/client process
+    lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalMultKeys();
+    lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>::ClearEvalAutomorphismKeys();
+
+    {
+        hegadb::crypto::OpenFHEContext ctx2;
+        hegadb::crypto::KeyManager km2(ctx2);
+        EXPECT_NO_THROW(km2.loadKeys(test_dir_));
+
+        auto bfv = ctx2.getBFVContext();
+        std::vector<int64_t> slots(32768, 0);
+        slots[0] = 11;
+        auto pt = bfv->MakePackedPlaintext(slots);
+        auto ct = bfv->Encrypt(km2.getBFVPublicKey(), pt);
+
+        auto rot = bfv->EvalRotate(ct, -16384);
+        auto sq = bfv->EvalMult(ct, ct);
+        bfv->RelinearizeInPlace(sq);
+
+        lbcrypto::Plaintext pt_rot, pt_sq;
+        bfv->Decrypt(km2.getBFVPrivateKey(), rot, &pt_rot);
+        bfv->Decrypt(km2.getBFVPrivateKey(), sq, &pt_sq);
+        EXPECT_EQ(pt_rot->GetPackedValue()[16384], 11);
+        EXPECT_EQ(pt_sq->GetPackedValue()[0], 121);
+    }
+
+    std::cout << "  PASS: Rotation and EvalMult keys persisted and worked after reload\n";
+}
+
+// ============================================================================
 // Main Test Runner
 // ============================================================================
 
