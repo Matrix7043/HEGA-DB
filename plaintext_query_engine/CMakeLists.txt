@@ -5,6 +5,8 @@ set_directory_properties(PROPERTIES COMPILE_OPTIONS "${dir_opts}")
 add_library(hegadb_plaintext_query_engine
   src/Version.cpp
   src/Value.cpp
+  src/Status.cpp
+  src/Schema.cpp
 )
 
 target_compile_options(hegadb_plaintext_query_engine
