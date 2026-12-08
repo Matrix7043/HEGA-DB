@@ -19,6 +19,10 @@ add_executable(pqe_tests
     status_test.cpp
     result_test.cpp
     schema_test.cpp
+    column_test.cpp
+    table_test.cpp
+    mask_test.cpp
+    fixtures_test.cpp
 )
 
 target_link_libraries(pqe_tests
