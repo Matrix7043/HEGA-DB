@@ -276,3 +276,92 @@ Starting from a schema with `id` (Integer), `name` (String), `grade` (Float):
 | `addColumn({"Name", String})` | OK | 4 columns, `Name` at position 3 |
 | `addColumn({"", Integer})` | `InvalidArgument`: `column name must not be empty` | unchanged |
 | `column(3)` | precondition broken (asserts) | n/a |
+
+## Columns and tables
+
+The engine stores tables **by column**: each column is its own
+`std::vector<Value>`, instead of one vector of rows. A filter or comparison
+touches one column at a time, and reads it as one contiguous array.
+
+### Column
+
+A `Column` (`Column.h`) is a `DataType` plus the values of one column, in row
+order. Every value has that type.
+
+| Member | Behaviour |
+| --- | --- |
+| `explicit Column(DataType type)` | An empty column of `type` |
+| `type()` | The column's type, fixed at construction |
+| `append(Value value)` | Adds `value` at the end. Returns `TypeMismatch` if `typeOf(value) != type()`, and stores nothing |
+| `size()` | Number of values |
+| `at(i)` | The i-th value. Precondition `i < size()` (asserted) |
+| `values()` | All values, read-only, in row order |
+
+- **No conversions.** An Integer is rejected by a Float column, even though
+  it "fits" in a double (same rule as [Types](#types)).
+- The values are private, so `append`'s type check can't be bypassed.
+- **Reference invalidation.** `at(i)` and `values()` return references into
+  the column's vector. `append` may reallocate that vector, and then **every
+  earlier reference is dangling**. Don't hold a reference across an `append`.
+  Copy the `Value`, or look it up again afterwards.
+
+### Table
+
+A `Table` (`Table.h`) is a name, a `Schema`, and one `Column` per schema
+column, all the same length.
+
+| Member | Behaviour |
+| --- | --- |
+| `Table(std::string name, Schema schema)` | One empty `Column` per schema column, with that column's type. The schema is fixed from then on |
+| `name()`, `schema()` | Read-only |
+| `rowCount()` | Number of rows (0 for a table without columns) |
+| `appendRow(row)` | Adds one value per column; see the rules below |
+| `column(name)` | `Result<Column const*>`: the column, or `NotFound` naming it. Case-sensitive, like `Schema::indexOf` |
+
+**`appendRow` rules**, checked in this order:
+
+| Check | Failure |
+| --- | --- |
+| The table has at least one column | `InvalidArgument`: a table without columns can't hold rows |
+| `row.size()` equals the number of columns | `InvalidArgument` (wrong arity) |
+| `typeOf(row[i])` equals column i's type, for every i | `TypeMismatch`, naming the first bad column. The message never contains the value |
+
+**All or nothing.** Every check runs before anything is appended. A rejected
+row changes no column, so the invariant always holds:
+
+> **Invariant:** every column of a table has exactly `rowCount()` values.
+
+**Value semantics.** Tables are returned by value. Returning a local `Table`
+from a function moves it (learncpp 16.5): its vectors are handed over, not
+copied value by value. A copied `Table` is independent of the original.
+
+**Pointer lifetime.** The `Column const*` from `column(name)` points into the
+table. It stays valid while the table exists, including across `appendRow`
+(which changes columns' contents, not where the columns are), but **not**
+after the table is destroyed or moved from.
+
+## Masks
+
+A `Mask` (`Mask.h`) holds one flag per row: which rows pass a filter.
+
+```cpp
+using Mask = std::vector<std::uint8_t>;
+```
+
+One **byte** per row, not `std::vector<bool>`. `vector<bool>` packs flags into
+bits, and its `operator[]` returns a proxy object instead of a `bool&`
+(learncpp 16.12). Masks are produced by the evaluator, supplied by the glue
+code from decrypted server masks, and consumed by Filter.
+
+| Function | Result |
+| --- | --- |
+| `countSet(m)` | Number of set rows |
+| `andMasks(a, b)` | Row i set when both `a[i]` and `b[i]` are set |
+| `orMasks(a, b)` | Row i set when `a[i]` or `b[i]` is set |
+| `notMask(m)` | Row i set when `m[i]` is not set |
+
+- **Set means non-zero.** Masks decrypted from the server aren't guaranteed to
+  be exactly 0/1, so any non-zero byte counts as set. Every function **outputs**
+  only 0 and 1.
+- `andMasks` and `orMasks` require masks of equal length (precondition,
+  asserted). The inputs are never modified: each function returns a new mask.
