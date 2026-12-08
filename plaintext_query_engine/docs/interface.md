@@ -45,7 +45,8 @@ The six operators match the project's `hegadb::operations::ComparisonOp`:
 ### Which comparisons are allowed
 
 Rows are the left operand, columns the right. "type error" means the evaluator
-(step 5) rejects the comparison. It never converts one side to make it fit.
+(step 5) rejects the comparison with a `TypeMismatch` status (see
+[Errors](#errors)). It never converts one side to make it fit.
 
 | | Integer | Float | String | Boolean |
 | --- | --- | --- | --- | --- |
@@ -157,3 +158,121 @@ hold private data. Every type prints differently, so a failing test shows
 | Boolean | lower-case word | `true`, `false` |
 | Float | shortest text that reads back as the same double; `.0` added if it would otherwise look like an Integer | `2.5`, `1.0`, `-0.0`, `1e+300`, `inf`, `-inf` |
 | Float NaN | always `nan`; the sign of a NaN carries no meaning, so it is dropped | `nan` |
+
+## Errors
+
+### Convention
+
+The engine has **one** way to report a failure: the function's return value.
+
+| Kind of problem | How it's reported | Example |
+| --- | --- | --- |
+| Something a caller can cause and must handle (bad input, missing column, duplicate name, wrong types) | Return a non-OK `Status`, or a `Result<T>` holding one | `addColumn({"", …})` → `InvalidArgument` |
+| A programming mistake: a documented precondition was broken | `assert`, which stops the program in debug builds | `schema.column(99)` on a 3-column schema |
+
+- Functions that can fail but produce nothing return `Status`. Functions that
+  produce a value return `Result<T>` (`Result.h`).
+- **The engine does not throw.** Nothing in the engine's own code uses
+  `throw`, and callers don't need `try`/`catch` to use it.
+- A precondition violation is not a `Status`. The caller didn't make a
+  recoverable mistake, the code is wrong. Preconditions are written in the
+  header next to the function (for example `Schema::column`,
+  `Result::value`, `numericAsDouble`).
+
+### Status
+
+A `Status` is a `StatusCode` plus a message (`Status.h`).
+
+- A default-constructed `Status` is OK, with an empty message.
+- `ok()` is true exactly when `code() == StatusCode::Ok`. The message plays no
+  part in that.
+- Errors are built with the named factories (`Status::notFound(msg)`, …), one
+  per code.
+
+### Status codes
+
+| Code | Meaning | Returned by (so far) | gRPC code (step 9) |
+| --- | --- | --- | --- |
+| `Ok` | Success | every fallible function | `OK` |
+| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name | `INVALID_ARGUMENT` |
+| `NotFound` | Something referred to by name doesn't exist | *not yet* (lookups return `std::optional`, see [Schema](#schema)). Planned for resolving column names in queries | `NOT_FOUND` |
+| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name | `ALREADY_EXISTS` |
+| `TypeMismatch` | Operands' types aren't allowed together (the "type error" cells in [Types](#which-comparisons-are-allowed)) | *not yet*. The step 5 evaluator | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
+| `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
+| `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
+| `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `INTERNAL` |
+
+### Messages
+
+Messages are for **developers** reading test output and logs. End users
+never see them.
+
+- **State the fact, not an instruction.** `column name must not be empty`, not
+  "Please enter a valid column name".
+- **Quote names in single quotes**, so empty strings and spaces are visible:
+  `column 'name' already exists`.
+- **Never put cell values in a message.** A message may be logged, and a cell
+  can hold private data. This is the same reason `toString` is for tests only.
+  Names (of columns and tables) are fine; values are not.
+- Start with a lower-case letter and don't end with a full stop, so a caller
+  can wrap the message ("adding column failed: column 'id' already exists").
+
+### Result&lt;T&gt;
+
+`Result<T>` holds **either** a `T` **or** a non-OK `Status`. Never both,
+never neither.
+
+| Built from | `ok()` | `value()` | `status()` |
+| --- | --- | --- | --- |
+| a `T` | `true` | the value | an OK `Status` |
+| a non-OK `Status` | `false` | precondition broken (asserts) | that `Status` |
+| an OK `Status` | `false` | precondition broken (asserts) | `Internal`. Debug builds assert before getting here: building a `Result` from an OK `Status` is a bug |
+
+Both constructors are implicit, so a function returning `Result<T>` can write
+`return value;` or `return Status::notFound("…");`. `Result<Status>` doesn't
+compile: return plain `Status` instead.
+
+## Schema
+
+A `Schema` is the ordered list of a table's columns (`Schema.h`). Each column
+is a `ColumnDef`: a `name` and a `DataType`.
+
+### Rules
+
+| Rule | Behaviour |
+| --- | --- |
+| Order | Columns keep the order they were added in. `column(i)` is the i-th column added, counting from 0 |
+| Unique names | No two columns share a name. `addColumn` with a taken name returns `AlreadyExists` |
+| Non-empty names | `addColumn` with an empty name returns `InvalidArgument` |
+| Failed add | Changes nothing. The schema is exactly as it was before the call |
+| Case | **Case-sensitive**: `name`, `Name` and `NAME` are three different columns |
+| Lookup | `indexOf(name)` returns the column's position, or `std::nullopt` when there is no such column. It never returns a magic value such as `-1` |
+| Access | `column(i)` requires `i < size()` (precondition, asserted) |
+| Copies | A copied `Schema` is independent: adding a column to the copy doesn't change the original |
+
+The column list is private, so `addColumn` is the only way in. That's what
+guarantees the rules above can't be broken from outside.
+
+### Why case-sensitive
+
+In step 8, the engine's `Schema` is checked against the catalog's
+`hegadb::catalog::TableSchema`. Its `findColumn` compares names with `==`
+(exact), and nothing in the client changes the case of column names. Only SQL
+*keywords* are case-insensitive in the grammar. If the engine ignored case and
+the catalog didn't, the two would disagree about whether a column exists. So
+the engine matches exactly, like the catalog.
+
+### Examples
+
+Starting from a schema with `id` (Integer), `name` (String), `grade` (Float):
+
+| Call | Result | Schema afterwards |
+| --- | --- | --- |
+| `indexOf("name")` | `1` | unchanged |
+| `indexOf("age")` | `std::nullopt` | unchanged |
+| `indexOf("NAME")` | `std::nullopt` | unchanged |
+| `addColumn({"age", Integer})` | OK | 4 columns, `age` at position 3 |
+| `addColumn({"name", Integer})` | `AlreadyExists`: `column 'name' already exists` | unchanged; `name` is still a String |
+| `addColumn({"Name", String})` | OK | 4 columns, `Name` at position 3 |
+| `addColumn({"", Integer})` | `InvalidArgument`: `column name must not be empty` | unchanged |
+| `column(3)` | precondition broken (asserts) | n/a |
