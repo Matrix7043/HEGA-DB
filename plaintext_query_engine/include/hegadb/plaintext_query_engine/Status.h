@@ -15,7 +15,7 @@ enum class StatusCode {
     Internal
 };
 
-class Status {
+class [[nodiscard]] Status {
 
 public:
     Status() = default; // Ok, empty message
