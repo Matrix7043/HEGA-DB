@@ -35,7 +35,7 @@ endif()
 # ============================================================
 
 if(HEGADB_BUILD_CATALOG)
-
+find_package(SQLite3 REQUIRED)
 add_library(hegadb_catalog_service
   src/service/CatalogManager.cpp
   src/service/CatalogService.cpp
@@ -55,6 +55,7 @@ target_link_libraries(hegadb_catalog_service
         hegadb_types
     PRIVATE
         hegadb_warnings
+        SQLite::SQLite3
 )
 
 # ============================================================
