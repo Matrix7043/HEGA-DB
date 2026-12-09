@@ -7,6 +7,8 @@ add_library(hegadb_plaintext_query_engine
   src/Value.cpp
   src/Status.cpp
   src/Schema.cpp
+  src/Column.cpp
+  src/Table.cpp
 )
 
 target_compile_options(hegadb_plaintext_query_engine
