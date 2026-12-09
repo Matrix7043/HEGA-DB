@@ -107,6 +107,57 @@ inline Table employeesTable()
 }
 
 // ---------------------------------------------------------------------------
+// reportEmployees: 10 rows, the worked example of report Table 4.2 (step 5)
+//
+//   id | age
+//  ----+-----
+//    1 |  25
+//    2 |  32
+//    3 |  30
+//    4 |  45
+//    5 |  28
+//    6 |  35
+//    7 |  29
+//    8 |  42
+//    9 |  26
+//   10 |  38
+//
+// Types: id Integer, age Integer. Its ages differ from employees() above, so
+// it is kept as its own table: the report's numbers stay exactly as printed.
+//
+// Known answers (Table 4.2):
+//   age >= 30                -> ids 2, 3, 4, 6, 8, 10
+//   age <= 40                -> every id except 4 and 8
+//   age >= 30 AND age <= 40  -> 4 rows (ids 2, 3, 6, 10)
+// ---------------------------------------------------------------------------
+
+inline constexpr std::size_t kReportEmployeesRows = 10;
+
+inline Table reportEmployeesTable()
+{
+    Table table { "employees",
+        makeSchema({
+            { "id", DataType::Integer },
+            { "age", DataType::Integer },
+        }) };
+
+    appendRows(table,
+        {
+            { 1, 25 },
+            { 2, 32 },
+            { 3, 30 },
+            { 4, 45 },
+            { 5, 28 },
+            { 6, 35 },
+            { 7, 29 },
+            { 8, 42 },
+            { 9, 26 },
+            { 10, 38 },
+        });
+    return table;
+}
+
+// ---------------------------------------------------------------------------
 // users: 4 rows
 //
 //   id | name  | active
