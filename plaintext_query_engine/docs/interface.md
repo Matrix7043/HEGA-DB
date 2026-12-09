@@ -31,7 +31,10 @@ like a number (`'42'`) is **not** numeric: the engine never parses strings.
 
 ### Comparison operators
 
-The six operators match the project's `hegadb::operations::ComparisonOp`:
+The engine defines its own `enum class ComparisonOp` (`Expr.h`, step 5), with
+the same enumerator names as the project's `hegadb::operations::ComparisonOp`.
+Like `DataType`, it doesn't use the project's enum, so the engine depends on no
+other module:
 
 | SQL | `ComparisonOp` |
 | --- | --- |
@@ -194,10 +197,10 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 | Code | Meaning | Returned by (so far) | gRPC code (step 9) |
 | --- | --- | --- | --- |
 | `Ok` | Success | every fallible function | `OK` |
-| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name | `INVALID_ARGUMENT` |
-| `NotFound` | Something referred to by name doesn't exist | *not yet* (lookups return `std::optional`, see [Schema](#schema)). Planned for resolving column names in queries | `NOT_FOUND` |
+| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree | `INVALID_ARGUMENT` |
+| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
 | `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name | `ALREADY_EXISTS` |
-| `TypeMismatch` | Operands' types aren't allowed together (the "type error" cells in [Types](#which-comparisons-are-allowed)) | *not yet*. The step 5 evaluator | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
+| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), or a value of the wrong type for a column | `evaluate`, `Column::append`, `Table::appendRow` | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
 | `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
 | `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
 | `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `INTERNAL` |
@@ -365,3 +368,107 @@ code from decrypted server masks, and consumed by Filter.
   only 0 and 1.
 - `andMasks` and `orMasks` require masks of equal length (precondition,
   asserted). The inputs are never modified: each function returns a new mask.
+
+## Expressions
+
+A WHERE clause is held in memory as a tree of `Expr` nodes (`Expr.h`), and
+`evaluate` (`Evaluate.h`) turns that tree plus a table into a [Mask](#masks).
+The planner (step 8) builds trees; the Filter operator evaluates them, one
+batch at a time.
+
+### Nodes
+
+```cpp
+enum class ComparisonOp { EQ, NEQ, LT, GT, LTE, GTE };
+enum class LogicalOp { And, Or };
+
+struct ColumnRef  { std::optional<std::string> table; std::string name; };
+struct Literal    { Value value; };
+struct Comparison { ComparisonOp op; std::unique_ptr<Expr> left; std::unique_ptr<Expr> right; };
+struct Logical    { LogicalOp op;    std::unique_ptr<Expr> left; std::unique_ptr<Expr> right; };
+struct Not        { std::unique_ptr<Expr> child; };
+
+struct Expr { std::variant<ColumnRef, Literal, Comparison, Logical, Not> node; };
+```
+
+| Node | Kind | Meaning |
+| --- | --- | --- |
+| `ColumnRef` | operand | A column of the table. `table` is empty for `age`, set for `employees.age` |
+| `Literal` | operand | A constant, the same for every row |
+| `Comparison` | predicate | `left op right`. Both sides must be **operands** |
+| `Logical` | predicate | `left AND right` / `left OR right`. Both sides must be **predicates** |
+| `Not` | predicate | `NOT child`. The child must be a **predicate** |
+
+- **Ownership.** A node owns its children through `std::unique_ptr`: the
+  whole tree is freed when its root goes. `Expr` is **move-only**. Moving a
+  tree moves the root's pointers; no child is copied.
+- `toString(ComparisonOp)` gives the SQL symbol (`=`, `!=`, `<`, `>`, `<=`,
+  `>=`) and `toString(LogicalOp)` gives `AND` / `OR`, for messages.
+
+### Builders
+
+Small functions that make trees readable in tests (and in the planner). Each
+takes its children **by value** and moves them into the new node.
+
+| Builder | Builds |
+| --- | --- |
+| `col("age")` | `ColumnRef { nullopt, "age" }` |
+| `col("employees", "age")` | `ColumnRef { "employees", "age" }` |
+| `lit(30)`, `lit(2.5)`, `lit("Sales")`, `lit(true)` | `Literal` holding that `Value` (Integer, Float, String, Boolean) |
+| `cmp(op, a, b)` | `Comparison { op, a, b }` |
+| `andExpr(a, b)`, `orExpr(a, b)` | `Logical { And / Or, a, b }` |
+| `notExpr(a)` | `Not { a }` |
+
+`age >= 30 AND age <= 40` is
+
+```cpp
+andExpr(cmp(ComparisonOp::GTE, col("age"), lit(30)),
+        cmp(ComparisonOp::LTE, col("age"), lit(40)))
+```
+
+(`and`, `or` and `not` are reserved words in C++, hence the `Expr` suffix.)
+
+### evaluate
+
+```cpp
+Result<Mask> evaluate(Expr const& expr, Table const& table);
+```
+
+On success the mask has exactly `table.rowCount()` flags, each 0 or 1. Row i
+is set when the predicate holds for row i. Neither argument is modified.
+
+**Operands.** A `ColumnRef` gives that column's value in each row. A
+`Literal` gives the same value for every row ("broadcast"). So all four
+shapes work: column vs literal, literal vs column, column vs column (row by
+row), literal vs literal (the same answer for every row).
+
+**Comparisons** follow [the type rules](#which-comparisons-are-allowed)
+exactly. The type check uses the operands' types (the column's type from the
+schema, or the literal's type), not the row values. So it happens **once per
+comparison, before any row is looked at**, and an empty table still reports a
+type error.
+
+**AND, OR, NOT** evaluate their children and combine the masks with
+`andMasks`, `orMasks` and `notMask`. Both sides of AND/OR are always
+evaluated: there is no short-circuit on data, so a query with a type error
+fails whatever the rows contain.
+
+### Errors
+
+Checked as the tree is walked; the first error found is returned, and no mask.
+
+| Problem | Code | Example |
+| --- | --- | --- |
+| Operand types not allowed together | `TypeMismatch` | `age = '30'`, `active = 1`, `active < true` |
+| Column not in the table | `NotFound` | `height > 180`, `AGE = 30` (names are case-sensitive) |
+| `ColumnRef` qualified with another table's name | `NotFound` | `orders.age = 30` evaluated on `employees` |
+| Operand where a predicate is expected | `InvalidArgument` | `WHERE active` as a bare column: plan it as `active = true` |
+| Predicate where an operand is expected | `InvalidArgument` | `(age > 30) = true` |
+| A child pointer is null | `InvalidArgument` | `Expr { Not { nullptr } }` (the builders never do this) |
+
+`TypeMismatch` and `NotFound` are mistakes in the **query**. `InvalidArgument`
+means the **tree** has the wrong shape, which is a bug in whoever built it.
+
+Messages follow [Messages](#messages): they name the operator, the column and
+the types, never a value. **A literal is a value**: `age = 'hunter2'` must not
+put `hunter2` in the message, since a query can contain private data.
