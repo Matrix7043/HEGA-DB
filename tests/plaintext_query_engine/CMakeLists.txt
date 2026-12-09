@@ -23,6 +23,8 @@ add_executable(pqe_tests
     table_test.cpp
     mask_test.cpp
     fixtures_test.cpp
+    expr_test.cpp
+    evaluate_test.cpp
 )
 
 target_link_libraries(pqe_tests

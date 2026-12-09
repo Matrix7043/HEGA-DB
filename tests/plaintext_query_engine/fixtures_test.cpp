@@ -69,6 +69,23 @@ TEST(FixturesTest, EmployeesLoads)
     EXPECT_EQ(cell(employees, "dept", 9), Value { std::string { "Engineering" } });
 }
 
+TEST(FixturesTest, ReportEmployeesLoads)
+{
+    Table const employees = fixtures::reportEmployeesTable();
+
+    EXPECT_EQ(employees.name(), "employees");
+    EXPECT_EQ(employees.rowCount(), fixtures::kReportEmployeesRows);
+    EXPECT_EQ(employees.rowCount(), 10u);
+    expectColumns(employees,
+        {
+            { "id", DataType::Integer },
+            { "age", DataType::Integer },
+        });
+
+    EXPECT_EQ(cell(employees, "age", 0), Value { std::int64_t { 25 } });
+    EXPECT_EQ(cell(employees, "age", 9), Value { std::int64_t { 38 } });
+}
+
 TEST(FixturesTest, UsersLoads)
 {
     Table const users = fixtures::usersTable();
