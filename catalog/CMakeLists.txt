@@ -42,6 +42,7 @@ add_library(hegadb_catalog_service
   src/CatalogSnapshot.cpp
   src/TableSchema.cpp
   src/CatalogAdapter.cpp
+  src/CatalogPersistence.cpp
 )
 
 target_include_directories(hegadb_catalog_service
