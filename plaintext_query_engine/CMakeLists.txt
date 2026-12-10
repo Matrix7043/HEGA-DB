@@ -9,6 +9,8 @@ add_library(hegadb_plaintext_query_engine
   src/Schema.cpp
   src/Column.cpp
   src/Table.cpp
+  src/Expr.cpp
+  src/Evaluate.cpp
 )
 
 target_compile_options(hegadb_plaintext_query_engine
