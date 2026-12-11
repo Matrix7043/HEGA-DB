@@ -15,7 +15,7 @@
 int main()
 {
     try {
-        hegadb::catalog::service::CatalogService catalog_service;
+        hegadb::catalog::service::CatalogService catalog_service("data/catalog.db");
 
         auto grpc_service = std::make_shared<
             hegadb::transport::grpc::CatalogServiceImpl>();

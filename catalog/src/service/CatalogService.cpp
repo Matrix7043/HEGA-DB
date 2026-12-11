@@ -58,10 +58,29 @@ std::shared_ptr<CatalogSnapshot const> createInitialCatalog()
         std::move(tables));
 }
 
+std::shared_ptr<CatalogSnapshot const> loadOrSeed(CatalogPersistence& persistence)
+{
+    auto snapshot = persistence.load();
+
+    if (!snapshot) {
+        snapshot = createInitialCatalog();
+        persistence.save(*snapshot);
+    }
+
+    return snapshot;
+}
+
+
 }
 
 CatalogService::CatalogService()
     : catalog_(createInitialCatalog())
+{
+}
+
+CatalogService::CatalogService(std::filesystem::path db_path)
+    : persistence_(std::make_unique<CatalogPersistence>(std::move(db_path)))
+    , catalog_(loadOrSeed(*persistence_))
 {
 }
 
@@ -82,8 +101,27 @@ TableSchema const* CatalogService::getTable(std::string const& table_name) const
 
 CatalogManager const& CatalogService::catalog() const { return catalog_; }
 
-SchemaVersion CatalogService::createTable(TableSchema table) { return catalog_.createTable(table); }
+SchemaVersion CatalogService::createTable(TableSchema table)
+{
+    std::lock_guard<std::mutex> lock(write_mutex_);
+    auto version = catalog_.createTable(std::move(table));
+    saveIfPersistent();
+    return version;
+}
 
-SchemaVersion CatalogService::dropTable(std::string const& table_name) { return catalog_.dropTable(table_name); }
+SchemaVersion CatalogService::dropTable(std::string const& table_name)
+{
+    std::lock_guard<std::mutex> lock(write_mutex_);
+    auto version = catalog_.dropTable(table_name);
+    saveIfPersistent();
+    return version;
+}
+
+void CatalogService::saveIfPersistent()
+{
+    if (persistence_) {
+        persistence_->save(catalog_.snapshot());
+    }
+}
 
 }

@@ -3,13 +3,21 @@
 
 #include "hegadb/catalog/CatalogSnapshot.h"
 #include "hegadb/catalog/TableSchema.h"
+#include "hegadb/catalog/CatalogPersistence.h"
 #include "hegadb/catalog/service/CatalogManager.h"
+
+#include <filesystem>
+#include <memory>
+#include <mutex>
+
 namespace hegadb::catalog::service {
 
 class CatalogService {
 
 public:
     CatalogService();
+
+    explicit CatalogService(std::filesystem::path db_path);
 
     SchemaVersion getCatalogVersion() const;
 
@@ -24,7 +32,13 @@ public:
     SchemaVersion dropTable(std::string const& table_name);
 
 private:
+    void saveIfPersistent();
+
+    std::unique_ptr<CatalogPersistence> persistence_;
+    
     CatalogManager catalog_;
+    
+    std::mutex write_mutex_;
 };
 
 }
