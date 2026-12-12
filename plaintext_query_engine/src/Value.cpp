@@ -1,4 +1,5 @@
 #include "hegadb/plaintext_query_engine/Value.h"
+#include "hegadb/plaintext_query_engine/DataType.h"
 
 #include <array>
 #include <cassert>
