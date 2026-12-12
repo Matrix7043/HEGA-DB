@@ -216,6 +216,20 @@ add_test(
     COMMAND catalog_manager_tests
 )
 
+add_executable(catalog_persistence_tests
+    catalog/catalog_persistence_tests.cpp
+)
+
+target_link_libraries(catalog_persistence_tests
+    PRIVATE
+        hegadb_catalog_service
+)
+
+add_test(
+    NAME catalog_persistence_tests
+    COMMAND catalog_persistence_tests
+)
+
 add_executable(catalog_adapter_tests
     catalog/catalog_adapter_tests.cpp
 )
