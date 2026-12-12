@@ -1,3 +1,4 @@
+#include "hegadb/plaintext_query_engine/DataType.h"
 #include <hegadb/plaintext_query_engine/Expr.h>
 
 #include <memory>
@@ -17,7 +18,7 @@ Expr col(std::string table, std::string name)
 
 Expr lit(Value value)
 {
-    return Expr { .node = Literal { .value = value } };
+    return Expr { .node = Literal { .value = std::move(value) } };
 }
 
 Expr cmp(ComparisonOp op, Expr left, Expr right)
@@ -83,6 +84,50 @@ std::string toString(LogicalOp op)
         return "OR";
     }
     return "unknown";
+}
+
+bool isOrdered(ComparisonOp op)
+{
+    return !(op == ComparisonOp::EQ || op == ComparisonOp::NEQ);
+}
+
+ComparisonOp invert(ComparisonOp op)
+{
+    switch (op) {
+    case ComparisonOp::EQ:
+        return ComparisonOp::EQ;
+    case ComparisonOp::GT:
+        return ComparisonOp::LT;
+    case ComparisonOp::LT:
+        return ComparisonOp::GT;
+    case ComparisonOp::GTE:
+        return ComparisonOp::LTE;
+    case ComparisonOp::LTE:
+        return ComparisonOp::GTE;
+    case ComparisonOp::NEQ:
+        return ComparisonOp::NEQ;
+    }
+    return ComparisonOp::NEQ;
+}
+
+bool isComparable(DataType type1, DataType type2)
+{
+    if (type1 == type2) {
+        return true;
+    }
+    return (type1 == DataType::Integer && type2 == DataType::Float)
+        || (type1 == DataType::Float && type2 == DataType::Integer);
+}
+
+bool isComparable(ComparisonOp op, DataType type1, DataType type2)
+{
+    if (!isComparable(type1, type2)) {
+        return false;
+    }
+    if (type1 == DataType::Boolean && isOrdered(op)) {
+        return false;
+    }
+    return true;
 }
 
 }

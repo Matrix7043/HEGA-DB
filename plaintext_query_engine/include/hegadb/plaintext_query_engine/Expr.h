@@ -1,6 +1,7 @@
 #ifndef PLAINTEXT_QUERY_ENGINE_EXPR_H
 #define PLAINTEXT_QUERY_ENGINE_EXPR_H
 
+#include "hegadb/plaintext_query_engine/DataType.h"
 #include "hegadb/plaintext_query_engine/Value.h"
 
 #include <memory>
@@ -25,6 +26,11 @@ enum class LogicalOp {
 };
 
 std::string toString(ComparisonOp op);
+bool isOrdered(ComparisonOp op);
+ComparisonOp invert(ComparisonOp op);
+bool isComparable(ComparisonOp op, DataType type1, DataType type2);
+bool isComparable(DataType type1, DataType type2);
+
 std::string toString(LogicalOp op);
 
 struct Expr;
