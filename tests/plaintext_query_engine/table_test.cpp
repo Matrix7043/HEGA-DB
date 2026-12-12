@@ -46,6 +46,8 @@ static_assert(std::is_same_v<decltype(std::declval<Table const&>().column(std::d
 static_assert(
     std::is_same_v<decltype(std::declval<Table&>().appendRow(std::declval<std::vector<Value> const&>())), Status>,
     "appendRow() must return Status");
+static_assert(std::is_same_v<decltype(std::declval<Table const&>().row(std::size_t { 0 })), std::vector<Value>>,
+    "row(index) must be const and return the row by value (step 6)");
 
 // people(id Integer, name String, score Float)
 Table makePeople()
@@ -263,4 +265,31 @@ TEST(TableTest, CopiesAreIndependent)
 
     EXPECT_EQ(original.rowCount(), 1u);
     EXPECT_EQ(copy.rowCount(), 2u);
+}
+
+// ---------------------------------------------------------------------------
+// row(index), added in step 6: one row as a Row, read across the columns
+// ---------------------------------------------------------------------------
+
+TEST(TableTest, RowReadsOneValuePerColumnInSchemaOrder)
+{
+    Table const employees = hegadb::plaintext::fixtures::employeesTable();
+
+    EXPECT_EQ(employees.row(0), (std::vector<Value> { std::int64_t { 1 }, std::int64_t { 34 }, 85000.0, std::string { "Engineering" } }));
+    EXPECT_EQ(employees.row(9), (std::vector<Value> { std::int64_t { 10 }, std::int64_t { 41 }, 99000.0, std::string { "Engineering" } }));
+}
+
+TEST(TableTest, RowRoundTripsThroughAppendRow)
+{
+    Table const source = hegadb::plaintext::fixtures::usersTable();
+    Table copy { "copy", source.schema() };
+
+    for (std::size_t i = 0; i < source.rowCount(); ++i) {
+        ASSERT_TRUE(copy.appendRow(source.row(i)).ok()) << "row " << i;
+    }
+
+    ASSERT_EQ(copy.rowCount(), source.rowCount());
+    for (std::size_t i = 0; i < source.rowCount(); ++i) {
+        EXPECT_EQ(copy.row(i), source.row(i)) << "row " << i;
+    }
 }
