@@ -2,7 +2,7 @@
 
 The written contract of the engine. Code must match this document; when they
 disagree, one of them is a bug. Later steps add sections (columns, tables,
-expressions, joins).
+expressions, operators, joins).
 
 ## Types
 
@@ -197,9 +197,9 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 | Code | Meaning | Returned by (so far) | gRPC code (step 9) |
 | --- | --- | --- | --- |
 | `Ok` | Success | every fallible function | `OK` |
-| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree | `INVALID_ARGUMENT` |
-| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
-| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name | `ALREADY_EXISTS` |
+| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child | `INVALID_ARGUMENT` |
+| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
+| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open`: the same column projected twice | `ALREADY_EXISTS` |
 | `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), or a value of the wrong type for a column | `evaluate`, `Column::append`, `Table::appendRow` | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
 | `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
 | `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
@@ -320,6 +320,7 @@ column, all the same length.
 | `rowCount()` | Number of rows (0 for a table without columns) |
 | `appendRow(row)` | Adds one value per column; see the rules below |
 | `column(name)` | `Result<Column const*>`: the column, or `NotFound` naming it. Case-sensitive, like `Schema::indexOf` |
+| `row(i)` | Row i as a `Row` (one `Value` per column, in schema order), returned by value. Precondition `i < rowCount()` (asserted). Added in step 6 |
 
 **`appendRow` rules**, checked in this order:
 
@@ -472,3 +473,141 @@ means the **tree** has the wrong shape, which is a bug in whoever built it.
 Messages follow [Messages](#messages): they name the operator, the column and
 the types, never a value. **A literal is a value**: `age = 'hunter2'` must not
 put `hunter2` in the message, since a query can contain private data.
+
+## Operators
+
+A query runs as a tree of **operators** in the iterator ("Volcano") model,
+the same model the server uses. The root asks its child for the next batch of
+rows, that child asks its own child, and so on down to a scan of a table. Rows
+travel up in **batches**, a few at a time, instead of one row or the whole
+table at once.
+
+```
+execute(root)
+  └─ ProjectionOperator  {id, age}        keeps and orders columns
+       └─ FilterOperator  age >= 30 …     keeps the rows that pass
+            └─ ScanOperator  employees, 4 reads the table in batches of 4
+```
+
+### Batch
+
+```cpp
+struct Batch {
+    Table rows;                           // the rows of this batch
+    std::vector<std::size_t> sourceRows;  // for each row, its index in the scanned table
+};
+```
+
+- `rows` is a `Table`: the batch's columns with their `Schema`, its row count
+  (`rows.rowCount()`), and the **source table's name**, so a qualified
+  column (`employees.age`) still resolves when a filter evaluates a batch.
+- `sourceRows[i]` is the row number, in the scanned table, of row i of the
+  batch. **Invariant:** `sourceRows.size() == rows.rowCount()`.
+- The plan describes "the offset of the first row". That is true for a scan's
+  batches (`sourceRows` is `offset, offset + 1, …`), but not after a filter
+  has dropped rows. One index per row stays true through every operator, so a
+  mask filter works anywhere in the plan, not only right above the scan.
+- A batch **owns** its rows (they are copied out of the table). Changing the
+  table later doesn't change a batch already returned.
+
+### The Operator interface
+
+```cpp
+class Operator {
+public:
+    virtual ~Operator() = default;
+    virtual Status open() = 0;
+    virtual Result<std::optional<Batch>> next() = 0;
+    virtual void close() = 0;
+    virtual Schema const& outputSchema() const = 0;
+};
+```
+
+| Function | Contract |
+| --- | --- |
+| `open()` | Prepares to produce rows, opening children first. Errors are returned here when they can be known before reading (bad batch size, unknown projected column). Calling `open()` again after `close()` **starts over** from the first row |
+| `next()` | The next batch; an empty `std::optional` when there are no more rows. After the end, every further call returns the end again. A batch returned is **never empty**: the end is signalled by the empty optional, not by a zero-row batch |
+| `close()` | Releases what `open()` set up, closing children. Safe to call after a failed `open()`, and more than once |
+| `outputSchema()` | The schema of the batches this operator returns. Valid after a successful `open()` |
+
+Order of calls: `open()`, then `next()` until the end (or an error), then
+`close()`. Calling `next()` before `open()` is a precondition violation.
+
+- **Ownership.** A parent owns its child as `std::unique_ptr<Operator>`.
+  Operators that own children can't be copied.
+- **Virtual destructor.** Operators are destroyed through a pointer to
+  `Operator`; without a virtual destructor only the base part would be
+  destroyed.
+
+### ScanOperator
+
+`ScanOperator(Table const& table, std::size_t batchSize)` reads `table` in
+batches of `batchSize` rows; the last batch holds what is left.
+
+- 10 rows in batches of 4 give batches of 4, 4 and 2 rows, with `sourceRows`
+  0–3, 4–7, 8–9.
+- An empty table gives no batch at all: the first `next()` is the end.
+- `batchSize` 0: `open()` returns `InvalidArgument`.
+- Output schema and batch name: the table's.
+- **Lifetime.** The scan keeps a reference to `table`, so the table must
+  outlive the scan. Building a scan from a temporary table doesn't compile
+  (`ScanOperator(Table&&, std::size_t)` is deleted).
+
+### FilterOperator
+
+Keeps the rows that pass, in their original order, with all their columns
+and their `sourceRows`. Output schema: the child's.
+
+| Mode | Constructor | Row i of a batch passes when |
+| --- | --- | --- |
+| 1, predicate | `FilterOperator(std::unique_ptr<Operator> child, Expr predicate)` | `evaluate(predicate, batch.rows)` sets row i |
+| 2, external mask | `FilterOperator(std::unique_ptr<Operator> child, Mask mask)` | `mask[batch.sourceRows[i]]` is non-zero |
+
+- Mode 2 is how decrypted masks from the server enter the engine. The mask
+  covers the **whole scanned table**, so it is indexed by source row, not by
+  position in the batch.
+- **Empty batches are skipped.** When no row of a batch passes, the filter
+  asks its child for the next batch instead of returning an empty one. If no
+  row passes at all, the first `next()` is the end.
+- Errors from `next()`: anything `evaluate` returns (`TypeMismatch`,
+  `NotFound`, …); in mode 2, `InvalidArgument` when a source row is past the
+  end of the mask.
+- A null child: `open()` returns `InvalidArgument`.
+
+### ProjectionOperator
+
+`ProjectionOperator(std::unique_ptr<Operator> child, std::vector<std::string> columns)`
+keeps the listed columns, in the listed order. `{"*"}` keeps every column, in
+the child's order.
+
+The names are resolved in `open()`, after the child is open, against the
+child's `outputSchema()`. So every error below comes from `open()`, before
+any row is read:
+
+| Problem | Code |
+| --- | --- |
+| A name not in the child's schema (case-sensitive) | `NotFound`, naming it |
+| The same name twice (`SELECT age, age`) | `AlreadyExists` (the output schema can't hold it) |
+| An empty list | `InvalidArgument` |
+| `*` together with other names | `InvalidArgument` |
+| A null child | `InvalidArgument` |
+
+Batches keep their `sourceRows` and the source table's name.
+
+### execute
+
+```cpp
+Result<Table> execute(Operator& root);
+```
+
+Runs a plan to completion: `open()`, `next()` until the end, then `close()`.
+The rows of every batch are appended, in order, to one table named `"result"`
+with schema `root.outputSchema()`.
+
+- No rows (an empty table, or nothing passed the filter) give an empty
+  `"result"` table that still has the output schema.
+- On an error from `open()` or `next()`, that error is returned, and no
+  table.
+- `close()` is called **exactly once, always**: also after a failed `open()`,
+  because a parent may have opened its children before failing.
+- The plan can be executed again afterwards, with the same result.
