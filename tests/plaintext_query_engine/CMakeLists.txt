@@ -25,6 +25,11 @@ add_executable(pqe_tests
     fixtures_test.cpp
     expr_test.cpp
     evaluate_test.cpp
+    operator_test.cpp
+    scan_test.cpp
+    filter_test.cpp
+    projection_test.cpp
+    execute_test.cpp
 )
 
 target_link_libraries(pqe_tests
