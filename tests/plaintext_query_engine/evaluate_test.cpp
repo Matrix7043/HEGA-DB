@@ -454,6 +454,16 @@ TEST(EvaluateTest, BareOperandAsAPredicateIsInvalid)
     EXPECT_EQ(evalError(notExpr(lit(true)), users), StatusCode::InvalidArgument);
 }
 
+TEST(EvaluateTest, BareLiteralMessageDoesNotContainTheValue)
+{
+    // Same rule as for type errors: a literal is a value, never in a message.
+    Result<Mask> const result = evaluate(lit("hunter2"), fixtures::usersTable());
+
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().message().find("hunter2"), std::string::npos)
+        << "message must not contain the literal, got: " << result.status().message();
+}
+
 TEST(EvaluateTest, PredicateAsAComparisonOperandIsInvalid)
 {
     // (age > 30) = true: operands must be columns or literals.
