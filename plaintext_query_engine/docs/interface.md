@@ -197,10 +197,10 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 | Code | Meaning | Returned by (so far) | gRPC code (step 9) |
 | --- | --- | --- | --- |
 | `Ok` | Success | every fallible function | `OK` |
-| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child | `INVALID_ARGUMENT` |
-| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
-| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open`: the same column projected twice | `ALREADY_EXISTS` |
-| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), or a value of the wrong type for a column | `evaluate`, `Column::append`, `Table::appendRow` | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
+| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child, an empty join qualifier | `INVALID_ARGUMENT` |
+| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
+| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `ALREADY_EXISTS` |
+| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), or a value of the wrong type for a column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` (key types differ, or a Float key) | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
 | `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
 | `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
 | `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `INTERNAL` |
@@ -593,6 +593,88 @@ any row is read:
 | A null child | `InvalidArgument` |
 
 Batches keep their `sourceRows` and the source table's name.
+
+### HashJoinOperator
+
+An **inner equi-join**: every pair of rows, one from each input, whose key
+columns hold equal values. Rows without a partner are dropped (dave, who has
+no orders, and order 106, whose user doesn't exist).
+
+```cpp
+struct JoinInput {
+    std::unique_ptr<Operator> child;  // the rows of this side
+    std::string table;                // qualifier for this side's columns
+    std::string key;                  // key column, as named in child's output
+};
+
+HashJoinOperator(JoinInput build, JoinInput probe);
+```
+
+```
+execute(root)
+  └─ HashJoinOperator  users.id = orders.user_id
+       ├─ build: ScanOperator  users    drained into a hash table in open()
+       └─ probe: ScanOperator  orders   read one batch per next()
+```
+
+**Build and probe.** `open()` opens both children, checks the keys, then
+reads the **whole** build input: its rows are copied into one table, and a
+hash table maps each key value to the positions of the rows that have it.
+`next()` reads **one** batch of the probe input and looks each row's key up.
+The planner should put the smaller input on the build side; the join doesn't
+choose.
+
+**Output.**
+
+| | |
+| --- | --- |
+| Schema | The build child's columns, then the probe child's, each renamed `table.column` with that side's qualifier: `users.id, users.name, users.active, orders.id, orders.user_id, orders.amount` |
+| Row order | Probe rows in the order they arrive; for each, its matching build rows in the order they were built |
+| Duplicates | A key on m build rows and n probe rows gives all m × n pairs |
+| Batches | One per probe batch that has at least one match. It can hold **more** rows than the probe batch (a key with several build rows). Never empty, as for every operator |
+| Batch name | `"join"` |
+| `sourceRows` | `0, 1, 2, …` across the whole output. A joined row has no single row in a scanned table, so the join's output is a new relation, numbered from 0. `open()` after `close()` numbers from 0 again |
+
+**Why qualifiers are passed in.** An `Operator` doesn't know which table its
+rows came from (a `Schema` has no table name), and the build input may be
+empty, so the join can't learn the name from a batch. The planner knows it
+from the query. It also makes a self-join possible: `users AS u1 JOIN users
+AS u2` uses the qualifiers `u1` and `u2`.
+
+**After a join, a column's name is the qualified name.** A filter or
+projection above a join refers to `orders.amount` as one name:
+`col("orders.amount")`, `{"orders.id", "users.name"}`. `col("orders",
+"amount")` doesn't resolve there (the batch is named `"join"`, see
+[evaluate errors](#errors-1)); turning the query's `orders.amount` into the
+right name is the planner's job.
+
+**Keys.**
+
+- Both key columns must have the **same type**. Integer and Float don't mix,
+  though a comparison would allow it: a hash table finds equal *values of
+  one type*, and `1` and `1.0` hash differently.
+- **Float keys are rejected**, even on both sides. Equality on doubles is
+  exact (`0.1 + 0.2 != 0.3`, see rule 6) and NaN equals nothing, so a Float
+  join would silently miss rows.
+- Integer, String and Boolean keys are allowed.
+
+**Errors**, all from `open()`, before any row of either input is read:
+
+| Problem | Code |
+| --- | --- |
+| A key column not in its child's schema (case-sensitive) | `NotFound`, naming it |
+| Key types differ, or a key is Float | `TypeMismatch` |
+| The two sides would give the same output name (the same qualifier on both sides of a self-join) | `AlreadyExists` |
+| A null child, or an empty qualifier | `InvalidArgument` |
+| A child's `open()` fails, or the build child's `next()` fails while draining | that error |
+
+When `open()` fails, every child it opened is closed again before it returns.
+An error from the probe child's `next()` is returned by the join's `next()`.
+
+**Lifecycle**, as for every operator: `close()` closes both children and
+frees the hash table and the build rows; `outputSchema()` stays valid after
+`close()`; `open()` after `close()` starts over and reads the build input
+again.
 
 ### execute
 
