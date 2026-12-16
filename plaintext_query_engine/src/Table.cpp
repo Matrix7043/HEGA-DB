@@ -47,10 +47,11 @@ Status Table::appendRow(Row const& row)
     return Status();
 }
 
-Row const Table::row(std::size_t idx) const
+Row Table::row(std::size_t idx) const
 {
 
-    Row result(schema_.size());
+    Row result;
+    result.reserve(schema_.size());
     for (std::size_t i = 0; i < schema_.size(); i++) {
         result.push_back(columns_[i].at(idx));
     }
