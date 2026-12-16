@@ -181,6 +181,16 @@ TEST(ProjectionTest, StarMixedWithNamesIsInvalid)
     EXPECT_EQ(openCode(projection), StatusCode::InvalidArgument);
 }
 
+TEST(ProjectionTest, StarMixedWithNamesIsInvalidWhateverTheOtherNames)
+{
+    // The list's shape is wrong before any name is looked up, so an unknown
+    // name next to '*' doesn't turn it into NotFound.
+    Table const employees = fixtures::employeesTable();
+    ProjectionOperator projection { scan(employees, 4), Names { "nope", "*" } };
+
+    EXPECT_EQ(openCode(projection), StatusCode::InvalidArgument);
+}
+
 TEST(ProjectionTest, MissingChildIsInvalid)
 {
     ProjectionOperator projection { nullptr, Names { "*" } };
