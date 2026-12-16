@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -70,6 +71,16 @@ TEST(ScanTest, OtherBatchSizes)
         ScanOperator scan { employees, size };
         EXPECT_EQ(batchSizes(drain(scan)), expected) << "batch size " << size;
     }
+}
+
+TEST(ScanTest, HugeBatchSizeGivesOneBatch)
+{
+    // "Everything in one batch". The scan must size its buffers by the rows
+    // it actually returns, not by batchSize: reserving SIZE_MAX throws.
+    Table const employees = fixtures::employeesTable();
+    ScanOperator scan { employees, std::numeric_limits<std::size_t>::max() };
+
+    EXPECT_EQ(batchSizes(drain(scan)), Sizes { 10 });
 }
 
 TEST(ScanTest, BatchesHoldTheRowsInOrderWithTheirSourceRows)

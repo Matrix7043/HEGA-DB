@@ -256,6 +256,23 @@ TEST(FilterTest, MaskShorterThanTheSourceIsInvalid)
     filter.close();
 }
 
+TEST(FilterTest, EverySourceRowIsCheckedAgainstTheMaskNotOnlyTheLast)
+{
+    // sourceRows aren't promised to be ascending. Row 5 is past the end of a
+    // 3-flag mask even though the last source row (0) isn't.
+    Table const employees = fixtures::employeesTable();
+    std::vector<Batch> batches;
+    batches.push_back(batchOf(employees, Rows { 5, 0 }));
+    FilterOperator filter { std::make_unique<FakeOperator>(employees.schema(), std::move(batches)), Mask { 1, 1, 1 } };
+    ASSERT_TRUE(filter.open().ok());
+
+    Result<std::optional<Batch>> const result = filter.next();
+
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().code(), StatusCode::InvalidArgument);
+    filter.close();
+}
+
 TEST(FilterTest, MaskOfAllZeroesReturnsNothing)
 {
     Table const users = fixtures::usersTable();
