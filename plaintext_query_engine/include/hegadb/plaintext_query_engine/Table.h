@@ -26,6 +26,7 @@ public:
     std::size_t rowCount() const;
     Status appendRow(Row const& row);
     Result<Column const*> column(std::string const& name) const;
+    Row row(std::size_t idx) const;
 
 private:
     // returns the first column's index who's type doesn't match or nullopt

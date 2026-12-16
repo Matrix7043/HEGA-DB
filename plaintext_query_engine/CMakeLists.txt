@@ -11,6 +11,10 @@ add_library(hegadb_plaintext_query_engine
   src/Table.cpp
   src/Expr.cpp
   src/Evaluate.cpp
+  src/ScanOperator.cpp
+  src/FilterOperator.cpp
+  src/ProjectionOperator.cpp
+  src/Execute.cpp
 )
 
 target_compile_options(hegadb_plaintext_query_engine

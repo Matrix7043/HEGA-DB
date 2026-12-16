@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <hegadb/plaintext_query_engine/Table.h>
 
 #include <cassert>
@@ -44,6 +45,17 @@ Status Table::appendRow(Row const& row)
         assert(status.ok() && "column type mismatch");
     }
     return Status();
+}
+
+Row Table::row(std::size_t idx) const
+{
+
+    Row result;
+    result.reserve(schema_.size());
+    for (std::size_t i = 0; i < schema_.size(); i++) {
+        result.push_back(columns_[i].at(idx));
+    }
+    return result;
 }
 
 Result<Column const*> Table::column(std::string const& name) const
