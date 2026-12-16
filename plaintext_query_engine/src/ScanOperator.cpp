@@ -1,6 +1,7 @@
 #include <hegadb/plaintext_query_engine/ScanOperator.h>
 #include <hegadb/plaintext_query_engine/StatusMacros.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -15,7 +16,7 @@ ScanOperator::ScanOperator(Table const& table, std::size_t batchSize)
 Status ScanOperator::open()
 {
     if (isOpen_) {
-        return Status::alreadyExists("scan operator is cannot be opened twice");
+        return Status::invalidArgument("scan operator cannot be opened twice");
     }
     if (batchSize_ == 0)
         return Status::invalidArgument("BatchSize cannot be 0");
@@ -28,7 +29,7 @@ Result<std::optional<Batch>> ScanOperator::next()
     if (!isOpen_)
         return Status::invalidArgument("cannot access method 'next()' with operator not being open, consider calling 'open()' first");
 
-    if (table_.rowCount() == 0 || scanOffset_ >= table_.rowCount())
+    if (scanOffset_ >= table_.rowCount())
         return std::optional<Batch> { };
 
     Table result(table_.name(), table_.schema());
@@ -36,7 +37,7 @@ Result<std::optional<Batch>> ScanOperator::next()
     std::size_t limit { std::min(scanOffset_ + batchSize_, table_.rowCount()) };
 
     std::vector<std::size_t> sourceRows;
-    sourceRows.reserve(batchSize_);
+    sourceRows.reserve(limit - scanOffset_);
 
     for (; scanOffset_ < limit; scanOffset_++) {
         PQE_RETURN_IF_ERROR(result.appendRow(table_.row(scanOffset_)));

@@ -25,14 +25,8 @@ Status filterMaskExpr(Mask const& mask, Batch& batch)
         return Status::invalidArgument("mask size and batch sourceRows size must be equal");
 
     std::size_t const totalSet = countSet(mask);
-
-    if (totalSet == mask.size()) {
+    if (totalSet == mask.size())
         return Status();
-    }
-    if (totalSet == 0) {
-        batch.sourceRows.clear();
-        return Status();
-    }
 
     Table result(batch.rows.name(), batch.rows.schema());
 
@@ -54,16 +48,6 @@ Status filterMaskExpr(Mask const& mask, Batch& batch)
 
 Status filterMask(Mask const& mask, Batch& batch)
 {
-
-    std::size_t const totalSet = countSet(mask);
-
-    if (totalSet == mask.size() && (batch.sourceRows.empty() || batch.sourceRows.back() < mask.size())) {
-        return Status();
-    }
-    if (totalSet == 0 && (batch.sourceRows.empty() || batch.sourceRows.back() < mask.size())) {
-        batch.sourceRows.clear();
-        return Status();
-    }
 
     Table result(batch.rows.name(), batch.rows.schema());
 
@@ -115,51 +99,29 @@ Result<std::optional<Batch>> FilterOperator::next()
     if (!isOpen_)
         return Status::invalidArgument("cannot access method 'next()', try calling 'open()' first");
 
-    return std::visit(
-        [this](auto const& filter) -> Result<std::optional<Batch>> {
-            using T = std::decay_t<decltype(filter)>;
+    while (true) {
+        PQE_ASSIGN_OR_RETURN(auto next, child_->next());
+        if (!next.has_value())
+            return std::optional<Batch> { };
 
-            if constexpr (std::is_same_v<T, Expr>) {
+        Batch batch = std::move(*next);
+        PQE_RETURN_IF_ERROR(std::visit(
+            [&batch](auto const& filter) -> Status {
+                using T = std::decay_t<decltype(filter)>;
+                if constexpr (std::is_same_v<T, Expr>) {
+                    PQE_ASSIGN_OR_RETURN(auto mask, evaluate(filter, batch.rows));
+                    return filterMaskExpr(mask, batch);
+                } else if constexpr (std::is_same_v<T, Mask>) {
+                    return filterMask(filter, batch);
+                } else {
+                    static_assert(alwaysFalse<T>, "unknown filter type");
+                }
+            },
+            filter_));
 
-                do {
-                    PQE_ASSIGN_OR_RETURN(auto result, child_->next());
-
-                    if (result.has_value()) {
-                        auto batch = std::move(*result);
-
-                        PQE_ASSIGN_OR_RETURN(auto mask, evaluate(filter, batch.rows));
-                        PQE_RETURN_IF_ERROR(filterMaskExpr(mask, batch));
-
-                        if (batch.sourceRows.empty())
-                            continue;
-
-                        return std::optional<Batch> { std::move(batch) };
-                    } else {
-                        return std::optional<Batch> { };
-                    }
-                } while (true);
-
-            } else if constexpr (std::is_same_v<T, Mask>) {
-
-                do {
-                    PQE_ASSIGN_OR_RETURN(auto result, child_->next());
-
-                    if (result.has_value()) {
-                        auto batch = std::move(*result);
-                        PQE_RETURN_IF_ERROR(filterMask(filter, batch));
-                        if (batch.sourceRows.empty())
-                            continue;
-                        return std::optional<Batch> { std::move(batch) };
-                    } else {
-                        return std::optional<Batch> { };
-                    }
-                } while (true);
-
-            } else {
-                static_assert(alwaysFalse<T>, "typeError: unknown type of filter");
-            }
-        },
-        filter_);
+        if (!batch.sourceRows.empty())
+            return std::optional<Batch> { std::move(batch) };
+    }
 }
 
 Schema const& FilterOperator::outputSchema() const
