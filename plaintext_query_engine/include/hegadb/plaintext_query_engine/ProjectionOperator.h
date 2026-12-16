@@ -20,6 +20,7 @@ public:
     Schema const& outputSchema() const override;
 
 private:
+    Status resolveColumns();
     std::unique_ptr<Operator> child_;
     std::vector<std::string> columns_;
     Schema schema_ { };

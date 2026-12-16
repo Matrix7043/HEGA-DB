@@ -3,6 +3,9 @@
 
 #include "hegadb/plaintext_query_engine/Table.h"
 
+#include <cstddef>
+#include <vector>
+
 namespace hegadb::plaintext {
 
 struct Batch {
@@ -12,4 +15,4 @@ struct Batch {
 
 }
 
-#endif // !PLAINTEXT_QUERY_ENGINE_H
+#endif // !PLAINTEXT_QUERY_ENGINE_BATCH_H

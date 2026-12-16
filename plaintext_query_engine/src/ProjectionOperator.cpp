@@ -1,15 +1,15 @@
-#include "hegadb/plaintext_query_engine/Schema.h"
-#include <cassert>
 #include <hegadb/plaintext_query_engine/ProjectionOperator.h>
+#include <hegadb/plaintext_query_engine/Schema.h>
+#include <hegadb/plaintext_query_engine/Status.h>
 #include <hegadb/plaintext_query_engine/StatusMacros.h>
 
+#include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <format>
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -28,42 +28,37 @@ Status ProjectionOperator::open()
     if (child_ == nullptr)
         return Status::invalidArgument("child cannot be nullptr for projection operator");
     if (columns_.empty())
-        return Status::invalidArgument("projection operator requires at least 1 column to call 'open()'");
+        return Status::invalidArgument("projection list is empty");
 
-    std::unordered_set<std::string_view> seen;
-    seen.reserve(columns_.size());
+    bool const wildcard = columns_.size() == 1 && columns_.front() == "*";
+    if (!wildcard && std::ranges::find(columns_, "*") != columns_.end())
+        return Status::invalidArgument("'*' cannot be used with other columns");
 
     schema_ = Schema();
-    isWildcard_ = false;
+    isWildcard_ = wildcard;
 
     PQE_RETURN_IF_ERROR(child_->open());
 
-    if (columns_.size() == 1 && columns_.front() == "*") {
-        isWildcard_ = true;
-    } else {
-        auto const& schema = child_->outputSchema();
-        for (auto const& column : columns_) {
-            if (column == "*") {
-                child_->close();
-                schema_ = Schema();
-                return Status::invalidArgument("'*' cannot be used with other columns");
-            }
-            auto idx = schema.indexOf(column);
-            if (!idx.has_value()) {
-                child_->close();
-                schema_ = Schema();
-                return Status::notFound(std::format("column '{}' not found", column));
-            }
-            if (!seen.insert(column).second) {
-                child_->close();
-                schema_ = Schema();
-                return Status::alreadyExists(std::format("column '{}' already exists", column));
-            }
-            PQE_RETURN_IF_ERROR(schema_.addColumn(schema.column(idx.value())));
-        }
+    if (Status status = resolveColumns(); !status.ok()) {
+        child_->close();
+        return status;
     }
 
     isOpen_ = true;
+    return Status();
+}
+
+Status ProjectionOperator::resolveColumns()
+{
+    if (isWildcard_)
+        return Status();
+    Schema const& childSchema = child_->outputSchema();
+    for (auto const& name : columns_) {
+        auto idx = childSchema.indexOf(name);
+        if (!idx.has_value())
+            return Status::notFound(std::format("column '{}' not found", name));
+        PQE_RETURN_IF_ERROR(schema_.addColumn(childSchema.column(*idx)));
+    }
     return Status();
 }
 

@@ -5,39 +5,29 @@
 
 namespace hegadb::plaintext {
 
+namespace {
+
+// Everything except close(), so the PQE_ macros can return early.
+Result<Table> run(Operator& root)
+{
+    PQE_RETURN_IF_ERROR(root.open());
+    Table result("result", root.outputSchema());
+    while (true) {
+        PQE_ASSIGN_OR_RETURN(auto batch, root.next());
+        if (!batch.has_value())
+            return result;
+        for (std::size_t r = 0; r < batch->rows.rowCount(); r++)
+            PQE_RETURN_IF_ERROR(result.appendRow(batch->rows.row(r)));
+    }
+}
+
+}
+
 Result<Table> execute(Operator& root)
 {
-    auto openStatus = root.open();
-    if (!openStatus.ok()) {
-        root.close();
-        return openStatus;
-    }
-
-    Table result("result", root.outputSchema());
-
-    while (true) {
-
-        auto batchR = root.next();
-        if (!batchR.ok()) {
-            root.close();
-            return batchR.status();
-        }
-
-        auto batch = std::move(batchR.value());
-
-        if (batch.has_value()) {
-            for (std::size_t row = 0; row < batch->sourceRows.size(); row++) {
-                auto appendStatus = result.appendRow(batch->rows.row(row));
-                if (!appendStatus.ok()) {
-                    root.close();
-                    return appendStatus;
-                }
-            }
-        } else {
-            root.close();
-            return result;
-        }
-    }
+    Result<Table> result = run(root);
+    root.close();
+    return result;
 }
 
 }
