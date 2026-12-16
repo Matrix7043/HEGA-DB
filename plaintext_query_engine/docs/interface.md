@@ -528,7 +528,7 @@ public:
 | `open()` | Prepares to produce rows, opening children first. Errors are returned here when they can be known before reading (bad batch size, unknown projected column). Calling `open()` again after `close()` **starts over** from the first row |
 | `next()` | The next batch; an empty `std::optional` when there are no more rows. After the end, every further call returns the end again. A batch returned is **never empty**: the end is signalled by the empty optional, not by a zero-row batch |
 | `close()` | Releases what `open()` set up, closing children. Safe to call after a failed `open()`, and more than once |
-| `outputSchema()` | The schema of the batches this operator returns. Valid after a successful `open()` |
+| `outputSchema()` | The schema of the batches this operator returns. Valid from a successful `open()` on, **including after `close()`**, until the next `open()`. So `close()` must not clear it; `open()` rebuilds it |
 
 Order of calls: `open()`, then `next()` until the end (or an error), then
 `close()`. Calling `next()` before `open()` is a precondition violation.
