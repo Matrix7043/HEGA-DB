@@ -1,6 +1,44 @@
 cmake_minimum_required(VERSION 3.20)
 
 # ============================================================
+# Integration Test Utilities & Fixture Setup
+# ============================================================
+
+add_library(hegadb_integration_utils STATIC
+    ResultDecryptor.cpp
+    ResultFormatter.cpp
+)
+
+target_link_libraries(hegadb_integration_utils
+    PUBLIC
+        hegadb_catalog_client
+        hegadb_crypto
+        hegadb_types
+        hegadb_logging
+        hegadb_server
+    PRIVATE
+        hegadb_warnings
+)
+
+target_compile_features(hegadb_integration_utils PUBLIC cxx_std_20)
+
+add_executable(setup_test_database
+    fixtures/setup_test_database.cpp
+    fixtures/EmployeeDataGenerator.cpp
+    fixtures/FileStorageWriter.cpp
+)
+
+target_link_libraries(setup_test_database
+    PRIVATE
+        hegadb_crypto
+        hegadb_catalog_client
+        hegadb_server
+        hegadb_warnings
+)
+
+target_compile_features(setup_test_database PRIVATE cxx_std_20)
+
+# ============================================================
 # Integration Test: In-Memory Query Execution (Interactive REPL)
 # ============================================================
 
@@ -25,8 +63,8 @@ target_link_libraries(integrated_query_test
         # Server components
         hegadb_server
         
-        # Execution utilities
-        hegadb_execution
+        # Integration test utilities
+        hegadb_integration_utils
         
         # System libraries
         readline
@@ -90,8 +128,8 @@ target_link_libraries(test_query_execution
         # Server components
         hegadb_server
         
-        # Execution utilities
-        hegadb_execution
+        # Integration test utilities
+        hegadb_integration_utils
         
         hegadb_warnings
 )
@@ -123,7 +161,7 @@ target_link_libraries(test_query_types
         hegadb_protocol
         hegadb_client_core
         hegadb_server
-        hegadb_execution
+        hegadb_integration_utils
         hegadb_warnings
 )
 target_compile_features(test_query_types PRIVATE cxx_std_20)
@@ -149,7 +187,7 @@ target_link_libraries(test_logical_operations
         hegadb_protocol
         hegadb_client_core
         hegadb_server
-        hegadb_execution
+        hegadb_integration_utils
         hegadb_warnings
 )
 target_compile_features(test_logical_operations PRIVATE cxx_std_20)
@@ -163,7 +201,7 @@ add_test(
 # Integration Test: Full gRPC transport end-to-end
 # (GrpcClient → wire → GrpcServer → QueryExecutor → ResultEncoder
 #  → wire → ResultDecryptor)
-# Requires the EMPLOYEES table on disk (hegadb_setup --init-database).
+# Requires the EMPLOYEES table on disk (setup_test_database --init-database).
 # Skips gracefully when the data directory is absent.
 # ============================================================
 add_executable(test_grpc_transport test_grpc_transport.cpp)
@@ -178,7 +216,7 @@ target_link_libraries(test_grpc_transport
         hegadb_protocol
         hegadb_client_core         # SQLParser, QueryPreparer, ExecuteQueryEncoder
         hegadb_server              # QueryExecutor, ExecuteQueryReceiver, ResultEncoder
-        hegadb_execution           # ResultDecryptor, ResultFormatter
+        hegadb_integration_utils   # ResultDecryptor, ResultFormatter
         hegadb_warnings
 )
 target_compile_features(test_grpc_transport PRIVATE cxx_std_20)
@@ -194,7 +232,7 @@ add_test(
 # ============================================================
 add_test(
     NAME SetupTestDatabase
-    COMMAND hegadb_setup --init-database
+    COMMAND setup_test_database --init-database
 )
 set_tests_properties(SetupTestDatabase PROPERTIES FIXTURES_SETUP HegadbDataFixture)
 

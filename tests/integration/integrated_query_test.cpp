@@ -21,9 +21,9 @@
 #include <hegadb/crypto/CompositeEncryption.h>
 #include <hegadb/crypto/OpenFHEContext.h>
 
-// Execution utilities
-#include <hegadb/execution/ResultDecryptor.h>
-#include <hegadb/execution/ResultFormatter.h>
+// Integration test utilities
+#include "ResultDecryptor.h"
+#include "ResultFormatter.h"
 
 #include <readline/readline.h>
 #include <readline/history.h>
@@ -288,7 +288,7 @@ private:
                 }
 
                 // TEMPORARY: Skip decryption for debugging
-                execution::DecryptedResult decrypted;
+                test::DecryptedResult decrypted;
                 decrypted.column_names = column_names;
                 decrypted.column_types = column_types;
                 decrypted.total_rows_scanned = result.getTotalRowCount();
@@ -303,7 +303,7 @@ private:
                     
                     // Create dummy rows for now
                     for (size_t i = 0; i < batches[0].getRowCount(); ++i) {
-                        execution::DecryptedRow row;
+                        test::DecryptedRow row;
                         row.matches_filter = true;
                         row.values.resize(column_names.size(), "<encrypted>");
                         decrypted.rows.push_back(row);
@@ -323,9 +323,9 @@ private:
 
                 std::cout << "\n";
                 
-                execution::FormatConfig fmt_config;
-                fmt_config.format = execution::DisplayFormat::Table;
-                execution::ResultFormatter formatter(fmt_config);
+                test::FormatConfig fmt_config;
+                fmt_config.format = test::DisplayFormat::Table;
+                test::ResultFormatter formatter(fmt_config);
                 
                 formatter.format(decrypted);
 

@@ -53,9 +53,9 @@
 #include <hegadb/crypto/CompositeEncryption.h>
 #include <hegadb/crypto/OpenFHEContext.h>
 
-// Client-side decryption / display
-#include <hegadb/execution/ResultDecryptor.h>
-#include <hegadb/execution/ResultFormatter.h>
+// Client-side decryption / display (integration test utilities)
+#include "ResultDecryptor.h"
+#include "ResultFormatter.h"
 
 // Types
 #include <hegadb/types/DataType.h>
@@ -121,7 +121,7 @@ TestContext setup() {
 
 // Run one query through the full server pipeline.
 // Returns DecryptedResult — columns/types derived from the SELECT list.
-execution::DecryptedResult run_query(
+test::DecryptedResult run_query(
     TestContext const& ctx,
     std::string const& sql,
     std::string const& test_name)
@@ -185,13 +185,13 @@ execution::DecryptedResult run_query(
     std::cout << "  Mask present: " << (result.hasMask() ? "yes" : "no") << "\n";
 
     // ── Client: decrypt ────────────────────────────────────────
-    execution::ResultDecryptor decryptor(ctx.encryption);
+    test::ResultDecryptor decryptor(ctx.encryption);
     auto decrypted = decryptor.decrypt(result, col_names, col_types);
 
     // ── Display ────────────────────────────────────────────────
-    execution::FormatConfig fmt;
-    fmt.format = execution::DisplayFormat::Table;
-    execution::ResultFormatter formatter(fmt);
+    test::FormatConfig fmt;
+    fmt.format = test::DisplayFormat::Table;
+    test::ResultFormatter formatter(fmt);
     formatter.format(decrypted);
 
     // Print which rows the mask says matched
@@ -221,7 +221,7 @@ int main() {
         std::cout << "  ✓ Keys loaded, catalog built, storage ready\n";
     } catch (std::exception const& e) {
         std::cerr << "Setup failed: " << e.what() << "\n";
-        std::cerr << "Have you run:  ./tools/setup/hegadb_setup --init-database ?\n";
+        std::cerr << "Have you run:  ./setup_test_database --init-database ?\n";
         return 1;
     }
 

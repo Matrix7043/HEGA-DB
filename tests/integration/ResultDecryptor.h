@@ -1,5 +1,5 @@
-#ifndef HEGADB_EXECUTION_RESULT_DECRYPTOR_H
-#define HEGADB_EXECUTION_RESULT_DECRYPTOR_H
+#ifndef HEGADB_TEST_RESULT_DECRYPTOR_H
+#define HEGADB_TEST_RESULT_DECRYPTOR_H
 
 #include <hegadb/catalog/TableSchema.h>
 #include <hegadb/crypto/CompositeEncryption.h>
@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace hegadb::execution {
+namespace hegadb::test {
 
 /**
  * @brief Decrypted row data
@@ -32,7 +32,7 @@ struct DecryptedResult {
 
 /**
  * @brief Decrypts encrypted query results from server execution
- * 
+ *
  * ResultDecryptor:
  * 1. Takes encrypted ExecutionResult from server components
  * 2. Decrypts column ciphertexts
@@ -63,30 +63,17 @@ public:
     );
 
 private:
-    /**
-     * @brief Decrypt a single ciphertext and format as string
-     */
     std::string decryptAndFormat(
         crypto::OpenFHECiphertext const& ciphertext,
         types::DataType type
     );
 
-    /**
-     * @brief Decrypt all row slots from a column ciphertext.
-     *
-     * Returns one string per row, reading each packed slot value individually.
-     * Handles both the new vector-packed format and the legacy scalar format.
-     */
     std::vector<std::string> decryptColumnSlots(
         crypto::OpenFHECiphertext const& ciphertext,
         types::DataType type,
         size_t row_count
     );
 
-    /**
-     * @brief Decrypt mask to determine which rows matched filter
-     * @return Vector of booleans (true = row matched)
-     */
     std::vector<bool> decryptMask(
         server::execution::EncryptedMask const& mask,
         size_t row_count
@@ -95,6 +82,6 @@ private:
     std::shared_ptr<crypto::CompositeEncryption> encryption_;
 };
 
-} // namespace hegadb::execution
+} // namespace hegadb::test
 
-#endif // HEGADB_EXECUTION_RESULT_DECRYPTOR_H
+#endif // HEGADB_TEST_RESULT_DECRYPTOR_H

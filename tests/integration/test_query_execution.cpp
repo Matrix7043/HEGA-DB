@@ -35,9 +35,9 @@
 #include <hegadb/crypto/CompositeEncryption.h>
 #include <hegadb/crypto/OpenFHEContext.h>
 
-// Execution utilities
-#include <hegadb/execution/ResultDecryptor.h>
-#include <hegadb/execution/ResultFormatter.h>
+// Integration test utilities
+#include "ResultDecryptor.h"
+#include "ResultFormatter.h"
 
 // Types
 #include <hegadb/types/DataType.h>
@@ -225,8 +225,8 @@ int main() {
     // =====================================================================
     std::cout << "Phase 5: Client - Decrypting Results\n";
 
-    execution::ResultDecryptor decryptor(encryption);
-    execution::DecryptedResult decrypted;
+    test::ResultDecryptor decryptor(encryption);
+    test::DecryptedResult decrypted;
     try {
         decrypted = decryptor.decrypt(result, col_names, col_types);
         std::cout << "  OK Decrypted " << decrypted.rows.size() << " row(s)\n\n";
@@ -236,9 +236,9 @@ int main() {
     }
 
     // Display
-    execution::FormatConfig fmt_config;
-    fmt_config.format = execution::DisplayFormat::Table;
-    execution::ResultFormatter formatter(fmt_config);
+    test::FormatConfig fmt_config;
+    fmt_config.format = test::DisplayFormat::Table;
+    test::ResultFormatter formatter(fmt_config);
     formatter.format(decrypted);
 
     std::cout << "\n=== Test completed successfully ===\n\n";
