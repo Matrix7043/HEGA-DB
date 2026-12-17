@@ -14,6 +14,7 @@ add_library(hegadb_plaintext_query_engine
   src/ScanOperator.cpp
   src/FilterOperator.cpp
   src/ProjectionOperator.cpp
+  src/HashJoinOperator.cpp
   src/Execute.cpp
 )
 
