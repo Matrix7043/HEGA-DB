@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 
-namespace hegadb::execution {
+namespace hegadb::server::storage {
 
 /**
  * @brief Builds an InMemoryCatalog by scanning a catalog directory.
@@ -25,4 +25,4 @@ public:
     loadFromDirectory(std::string const& catalog_dir);
 };
 
-} // namespace hegadb::execution
+} // namespace hegadb::server::storage

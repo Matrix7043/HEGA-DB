@@ -69,9 +69,9 @@
 #include <hegadb/crypto/OpenFHEContext.h>
 #include <hegadb/crypto/OpenFHECiphertext.h>
 
-// ── Execution utilities (client-side decryption) ───────────────────────────
-#include <hegadb/execution/ResultDecryptor.h>
-#include <hegadb/execution/ResultFormatter.h>
+// ── Integration test utilities (client-side decryption) ────────────────────
+#include "ResultDecryptor.h"
+#include "ResultFormatter.h"
 
 // ── Types ──────────────────────────────────────────────────────────────────
 #include <hegadb/types/DataType.h>
@@ -143,7 +143,7 @@ static std::optional<GrpcTransportTestContext> startTestServer()
 
     if (!std::filesystem::exists(keys_dir)) {
         std::cout << "[SKIP] Keys not found at: " << keys_dir << "\n"
-                  << "[SKIP] Run: ./tools/setup/hegadb_setup --init-database\n";
+                  << "[SKIP] Run: ./setup_test_database --init-database\n";
         return std::nullopt;
     }
 
@@ -185,8 +185,8 @@ static std::optional<GrpcTransportTestContext> startTestServer()
 // ============================================================
 
 struct QueryRunResult {
-    execution::DecryptedResult decrypted;
-    size_t                     matched = 0;
+    test::DecryptedResult decrypted;
+    size_t                matched = 0;
 };
 
 static QueryRunResult runOverGrpc(
@@ -315,13 +315,13 @@ static QueryRunResult runOverGrpc(
     }
 
     // ── Client: decrypt ──────────────────────────────────────
-    execution::ResultDecryptor decryptor(ctx.encryption);
+    test::ResultDecryptor decryptor(ctx.encryption);
     auto decrypted = decryptor.decrypt(exec_result, col_names, col_types);
 
     // ── Display ──────────────────────────────────────────────
-    execution::FormatConfig fmt;
-    fmt.format = execution::DisplayFormat::Table;
-    execution::ResultFormatter formatter(fmt);
+    test::FormatConfig fmt;
+    fmt.format = test::DisplayFormat::Table;
+    test::ResultFormatter formatter(fmt);
     formatter.format(decrypted);
 
     size_t matched = 0;

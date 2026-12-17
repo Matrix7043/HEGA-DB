@@ -1,12 +1,13 @@
-#include <hegadb/tools/setup/EmployeeDataGenerator.h>
+#include "EmployeeDataGenerator.h"
+
 #include <hegadb/catalog/ColumnSchema.h>
 #include <hegadb/crypto/Plaintext.h>
 #include <hegadb/crypto/BFVEncryption.h>
 
-#include <stdexcept>
 #include <algorithm>
+#include <stdexcept>
 
-namespace hegadb::tools::setup {
+namespace hegadb::test::fixtures {
 
 EmployeeDataGenerator::EmployeeDataGenerator(
     std::shared_ptr<crypto::CompositeEncryption> encryption)
@@ -48,8 +49,6 @@ crypto::OpenFHECiphertext EmployeeDataGenerator::encryptColumn(
         throw std::runtime_error("Cannot encrypt empty column");
     }
 
-    // Access the BFVEncryption engine directly through the context + key manager
-    // so we can use the vector-packing methods.
     crypto::BFVEncryption bfv(
         encryption_->getContext(),
         encryption_->getKeyManager()
@@ -58,7 +57,6 @@ crypto::OpenFHECiphertext EmployeeDataGenerator::encryptColumn(
     std::unique_ptr<crypto::Ciphertext> ciphertext;
 
     if (type == types::DataType::Integer || type == types::DataType::Boolean) {
-        // Pack all row values into a single BFV ciphertext (one value per slot)
         std::vector<int64_t> int_values;
         int_values.reserve(values.size());
         for (auto const& v : values) {
@@ -67,16 +65,13 @@ crypto::OpenFHECiphertext EmployeeDataGenerator::encryptColumn(
         ciphertext = bfv.encryptIntegerVector(int_values);
 
     } else if (type == types::DataType::String) {
-        // Pack all row strings into a single BFV ciphertext using stride layout
         ciphertext = bfv.encryptStringVector(values, 32 /* max_string_len */);
 
     } else {
-        // Fallback: encrypt first value only (Float / unknown)
         auto plaintext = parseValue(values[0], type);
         ciphertext = encryption_->encrypt(plaintext);
     }
 
-    // Downcast to OpenFHECiphertext
     auto* openfhe_ct = dynamic_cast<crypto::OpenFHECiphertext*>(ciphertext.get());
     if (!openfhe_ct) {
         throw std::runtime_error("Expected OpenFHECiphertext");
@@ -105,9 +100,9 @@ crypto::Plaintext EmployeeDataGenerator::parseValue(
 
         case types::DataType::Boolean: {
             std::string lower_value = value;
-            std::transform(lower_value.begin(), lower_value.end(), 
-                          lower_value.begin(), ::tolower);
-            
+            std::transform(lower_value.begin(), lower_value.end(),
+                           lower_value.begin(), ::tolower);
+
             if (lower_value == "true" || lower_value == "1" || lower_value == "yes") {
                 return crypto::Plaintext(true);
             } else if (lower_value == "false" || lower_value == "0" || lower_value == "no") {
@@ -118,7 +113,6 @@ crypto::Plaintext EmployeeDataGenerator::parseValue(
         }
 
         case types::DataType::Float: {
-            // Float stored as string in Variant system
             return crypto::Plaintext(value);
         }
 
@@ -127,4 +121,4 @@ crypto::Plaintext EmployeeDataGenerator::parseValue(
     }
 }
 
-} // namespace hegadb::tools::setup
+} // namespace hegadb::test::fixtures

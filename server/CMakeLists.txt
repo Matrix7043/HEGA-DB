@@ -52,6 +52,7 @@ add_library(hegadb_server
     src/storage/EncryptedBatch.cpp
 
     # Physical Storage Layer (Existing)
+    src/storage/CatalogLoader.cpp
     src/storage/PinnedMemoryPool.cpp
     src/storage/TableManifest.cpp
     src/storage/SegmentWriter.cpp
@@ -130,7 +131,6 @@ add_executable(hegadb_server_app
 target_link_libraries(hegadb_server_app
     PRIVATE
         hegadb_server
-        hegadb_execution
         hegadb_server_transport
         hegadb_warnings
 )

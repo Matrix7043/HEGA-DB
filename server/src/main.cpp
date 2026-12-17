@@ -2,7 +2,7 @@
 #include <hegadb/catalog/TableSchema.h>
 #include <hegadb/catalog/db-client/InMemoryCatalog.h>
 #include <hegadb/crypto/OpenFHEContext.h>
-#include <hegadb/execution/CatalogLoader.h>
+#include <hegadb/server/storage/CatalogLoader.h>
 #include <hegadb/logging/Logger.h>
 #include <hegadb/logging/LoggingConfig.h>
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
@@ -52,7 +52,7 @@ int main(int argc, char** argv)
     // ----------------------------------------------------------------
     std::shared_ptr<hegadb::catalog::InMemoryCatalog> catalog;
     try {
-        catalog = hegadb::execution::CatalogLoader::loadFromDirectory(catalog_dir);
+        catalog = hegadb::server::storage::CatalogLoader::loadFromDirectory(catalog_dir);
         hegadb::logging::info("Catalog loaded from: {}", catalog_dir);
     } catch (std::exception const& e) {
         hegadb::logging::warn(
