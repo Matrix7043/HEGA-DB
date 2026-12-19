@@ -38,8 +38,10 @@ namespace {
 
 // Value must be a type ALIAS for exactly this variant, in exactly this order.
 // The order fixes Value::index(), and other steps will rely on it.
-static_assert(std::is_same_v<Value, std::variant<std::int64_t, std::string, bool, double>>,
-    "Value must be using Value = std::variant<std::int64_t, std::string, bool, double>");
+// Step 8 added std::monostate (NULL) FIRST, so a default-constructed Value
+// is NULL rather than a silent 0.
+static_assert(std::is_same_v<Value, std::variant<std::monostate, std::int64_t, std::string, bool, double>>,
+    "Value must be using Value = std::variant<std::monostate, std::int64_t, std::string, bool, double>");
 
 // The engine owns its DataType: a scoped enum (learncpp 13.6) in
 // hegadb::plaintext, so it never silently converts to an integer.

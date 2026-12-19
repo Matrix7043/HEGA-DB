@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace hegadb::plaintext::fixtures {
@@ -235,6 +236,58 @@ inline Table ordersTable()
             { 104, 2, 60.0 },
             { 105, 3, 42.0 },
             { 106, 9, 15.0 },
+        });
+    return table;
+}
+
+// ---------------------------------------------------------------------------
+// people: 5 rows, with NULLs (step 8)
+//
+//   id | age  | name  | active
+//  ----+------+-------+--------
+//    1 |   25 | 'ann' | true
+//    2 | NULL | 'ben' | false
+//    3 |   35 | NULL  | NULL
+//    4 |   40 | 'dee' | true
+//    5 | NULL | NULL  | true
+//
+// Types: id Integer NOT NULL, age Integer, name String, active Boolean
+// (the last three nullable).
+//
+// Known answers (only rows where the condition is TRUE pass; NULL makes a
+// comparison unknown):
+//   age > 30                              -> ids 3, 4
+//   NOT (age > 30)                        -> id 1        (2 and 5: NOT unknown is unknown)
+//   age > 30 OR age <= 30                 -> ids 1, 3, 4 (not a tautology with NULLs)
+//   active = true OR age > 30             -> ids 1, 3, 4, 5 (5: TRUE OR unknown = TRUE)
+//   active = true AND age > 30            -> id 4        (5: TRUE AND unknown = unknown)
+//   NOT (active = true AND age > 30)      -> ids 1, 2    (2: FALSE AND unknown = FALSE)
+//   name != 'ben'                         -> ids 1, 4
+// ---------------------------------------------------------------------------
+
+inline constexpr std::size_t kPeopleRows = 5;
+
+// The NULL value, spelled out (not Value {}), so the fixtures don't depend on
+// where std::monostate sits in the variant.
+inline Value const kNull { std::monostate {} };
+
+inline Table peopleTable()
+{
+    Table table { "people",
+        makeSchema({
+            { "id", DataType::Integer, false },
+            { "age", DataType::Integer },
+            { "name", DataType::String },
+            { "active", DataType::Boolean },
+        }) };
+
+    appendRows(table,
+        {
+            { 1, 25, "ann", true },
+            { 2, kNull, "ben", false },
+            { 3, 35, kNull, kNull },
+            { 4, 40, "dee", true },
+            { 5, kNull, kNull, true },
         });
     return table;
 }
