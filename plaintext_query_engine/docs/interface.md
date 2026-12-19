@@ -12,8 +12,12 @@ Every cell holds exactly one `Value`
 (`include/hegadb/plaintext_query_engine/Value.h`):
 
 ```cpp
-using Value = std::variant<std::int64_t, std::string, bool, double>;
+using Value = std::variant<std::monostate, std::int64_t, std::string, bool, double>;
+bool isNull(Value const& value) noexcept;
 ```
+
+`std::monostate` is **NULL**, a missing value (step 8, see [NULL](#null)). It
+comes first, so a default-constructed `Value {}` is NULL, never a silent `0`.
 
 `typeOf(value)` reports its type as the engine's own `hegadb::plaintext::DataType`
 (`DataType.h`). That enum is independent of the project's `hegadb::types::DataType`:
@@ -25,6 +29,7 @@ the engine depends on no other HEGA-DB module.
 | `std::string` | `String` | bytes, compared case-sensitively |
 | `bool` | `Boolean` | `true` / `false` |
 | `double` | `Float` | IEEE 754 double, incl. `inf`, `-inf`, `NaN` |
+| `std::monostate` | *(none)* | NULL. It has no type: `typeOf` requires `!isNull(value)` (precondition, asserted) |
 
 `isNumeric(value)` is true for `Integer` and `Float` only. A `String` that looks
 like a number (`'42'`) is **not** numeric: the engine never parses strings.
@@ -161,6 +166,7 @@ hold private data. Every type prints differently, so a failing test shows
 | Boolean | lower-case word | `true`, `false` |
 | Float | shortest text that reads back as the same double; `.0` added if it would otherwise look like an Integer | `2.5`, `1.0`, `-0.0`, `1e+300`, `inf`, `-inf` |
 | Float NaN | always `nan`; the sign of a NaN carries no meaning, so it is dropped | `nan` |
+| NULL | the word, unquoted | `NULL` (a String `'NULL'` prints with quotes, so the two never look alike) |
 
 ## Errors
 
@@ -200,7 +206,7 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 | `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child, an empty join qualifier | `INVALID_ARGUMENT` |
 | `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
 | `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `ALREADY_EXISTS` |
-| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), or a value of the wrong type for a column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` (key types differ, or a Float key) | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
+| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), a value of the wrong type for a column, or NULL in a NOT NULL column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` (key types differ, or a Float key) | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
 | `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
 | `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
 | `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `INTERNAL` |
@@ -238,7 +244,20 @@ compile: return plain `Status` instead.
 ## Schema
 
 A `Schema` is the ordered list of a table's columns (`Schema.h`). Each column
-is a `ColumnDef`: a `name` and a `DataType`.
+is a `ColumnDef`:
+
+```cpp
+struct ColumnDef {
+    std::string name;
+    DataType type;
+    bool nullable = true;   // step 8: may the column hold NULL?
+};
+```
+
+`nullable` defaults to `true`, as in main's grammar: a column is nullable
+unless it is declared `NOT NULL`. It mirrors `CatalogColumn::nullable` in
+main's transport types. `{ "id", DataType::Integer }` is nullable;
+`{ "id", DataType::Integer, false }` is NOT NULL.
 
 ### Rules
 
@@ -288,14 +307,15 @@ touches one column at a time, and reads it as one contiguous array.
 
 ### Column
 
-A `Column` (`Column.h`) is a `DataType` plus the values of one column, in row
-order. Every value has that type.
+A `Column` (`Column.h`) is a `DataType`, a nullable flag, and the values of
+one column, in row order. Every value has that type, or is NULL.
 
 | Member | Behaviour |
 | --- | --- |
-| `explicit Column(DataType type)` | An empty column of `type` |
+| `explicit Column(DataType type, bool nullable = true)` | An empty column of `type`, nullable unless told otherwise |
 | `type()` | The column's type, fixed at construction |
-| `append(Value value)` | Adds `value` at the end. Returns `TypeMismatch` if `typeOf(value) != type()`, and stores nothing |
+| `nullable()` | Whether the column accepts NULL, fixed at construction |
+| `append(Value value)` | Adds `value` at the end. NULL: stored if `nullable()`, else `TypeMismatch`. Any other value: `TypeMismatch` if `typeOf(value) != type()`. On error nothing is stored |
 | `size()` | Number of values |
 | `at(i)` | The i-th value. Precondition `i < size()` (asserted) |
 | `values()` | All values, read-only, in row order |
@@ -315,7 +335,7 @@ column, all the same length.
 
 | Member | Behaviour |
 | --- | --- |
-| `Table(std::string name, Schema schema)` | One empty `Column` per schema column, with that column's type. The schema is fixed from then on |
+| `Table(std::string name, Schema schema)` | One empty `Column` per schema column, with that column's type and nullable flag. The schema is fixed from then on |
 | `name()`, `schema()` | Read-only |
 | `rowCount()` | Number of rows (0 for a table without columns) |
 | `appendRow(row)` | Adds one value per column; see the rules below |
@@ -328,7 +348,7 @@ column, all the same length.
 | --- | --- |
 | The table has at least one column | `InvalidArgument`: a table without columns can't hold rows |
 | `row.size()` equals the number of columns | `InvalidArgument` (wrong arity) |
-| `typeOf(row[i])` equals column i's type, for every i | `TypeMismatch`, naming the first bad column. The message never contains the value |
+| Every `row[i]` fits column i: NULL in a nullable column, or a value of the column's type | `TypeMismatch`, naming the first bad column. The message never contains the value |
 
 **All or nothing.** Every check runs before anything is appended. A rejected
 row changes no column, so the invariant always holds:
@@ -343,6 +363,88 @@ copied value by value. A copied `Table` is independent of the original.
 table. It stays valid while the table exists, including across `appendRow`
 (which changes columns' contents, not where the columns are), but **not**
 after the table is destroyed or moved from.
+
+## NULL
+
+*(Step 8.)* NULL is a **missing value**: not 0, not `''`, not `false`.
+
+### Where NULL can be
+
+- A cell of a **nullable** column (`ColumnDef::nullable`, default `true`).
+  `Column::append` and `Table::appendRow` reject NULL in a NOT NULL column
+  with `TypeMismatch`, naming the column.
+- A **literal**: `lit(Value { std::monostate {} })`.
+
+NULL fits a nullable column of **any** type: it has no type of its own.
+
+### Comparisons with NULL are unknown
+
+If either side of a comparison is NULL in a row, the comparison is
+**unknown** for that row, whatever the operator. That includes `=`:
+`age = NULL` is unknown for **every** row, even the rows whose age is NULL.
+(Finding NULLs needs `IS NULL`, which is not in the engine yet.)
+
+**A NULL literal is not type-checked.** It has no type, so it fits any column
+and any operator (even `active < NULL` on a Boolean column), and the
+comparison is unknown for every row. Errors that don't depend on types still
+come first: an unknown column next to a NULL literal is `NotFound`, and a
+bare NULL literal is still not a predicate (`InvalidArgument`).
+
+The type check of a comparison between non-NULL operands is unchanged, and
+still uses the schema: a column that holds NULLs has the same type as before.
+
+### Three-valued logic
+
+T = TRUE, F = FALSE, U = unknown.
+
+| AND | T | F | U |
+| --- | --- | --- | --- |
+| **T** | T | F | U |
+| **F** | F | F | F |
+| **U** | U | F | U |
+
+| OR | T | F | U |
+| --- | --- | --- | --- |
+| **T** | T | T | T |
+| **F** | T | F | U |
+| **U** | T | U | U |
+
+| NOT | |
+| --- | --- |
+| T | F |
+| F | T |
+| U | U |
+
+FALSE wins an AND and TRUE wins an OR, even against unknown; otherwise
+unknown spreads. NOT doesn't turn unknown into anything.
+
+**Only TRUE passes.** `evaluate` returns 1 for TRUE rows and 0 for FALSE and
+unknown rows. So for a row whose age is NULL, `age > 30` and
+`NOT (age > 30)` **both** exclude it, and `age > 30 OR age <= 30` is not
+always true. That is why the evaluator must keep "unknown" until the end:
+NOT of a mask that already turned unknown into 0 would wrongly pass those
+rows.
+
+The `people` fixture in `tests/plaintext_query_engine/fixtures.h` lists the
+expected answers.
+
+### NULL in the operators
+
+- **Scan, filter, projection, execute** copy NULLs like any other value.
+  A projection's and a join's output schema keep each column's `nullable`
+  flag.
+- **Hash join:** a NULL key never matches, not even another NULL key. Rows
+  whose key is NULL are left out of the build side's hash table and skipped
+  on the probe side. NULLs in other columns are copied through.
+- **Mask filter (mode 2):** unchanged. A decrypted mask is already 0/1 per
+  row.
+
+### NULL as a C++ value
+
+`Value`'s `operator==` (from `std::variant`) says two NULLs are equal. That
+is about **storage** (tests comparing cells, copying rows), not SQL. Inside a
+query, NULL = NULL is unknown. The engine's comparisons handle NULL before
+they ever call `==`.
 
 ## Masks
 
@@ -436,7 +538,9 @@ Result<Mask> evaluate(Expr const& expr, Table const& table);
 ```
 
 On success the mask has exactly `table.rowCount()` flags, each 0 or 1. Row i
-is set when the predicate holds for row i. Neither argument is modified.
+is set when the predicate is **TRUE** for row i: not when it is FALSE, and not
+when it is unknown because of a NULL (see [NULL](#null)). Neither argument is
+modified.
 
 **Operands.** A `ColumnRef` gives that column's value in each row. A
 `Literal` gives the same value for every row ("broadcast"). So all four
@@ -449,10 +553,11 @@ schema, or the literal's type), not the row values. So it happens **once per
 comparison, before any row is looked at**, and an empty table still reports a
 type error.
 
-**AND, OR, NOT** evaluate their children and combine the masks with
-`andMasks`, `orMasks` and `notMask`. Both sides of AND/OR are always
-evaluated: there is no short-circuit on data, so a query with a type error
-fails whatever the rows contain.
+**AND, OR, NOT** combine their children's results with SQL's three-valued
+logic ([Three-valued logic](#three-valued-logic)). Inside the evaluator every row is
+TRUE, FALSE or unknown; only the final mask collapses that to 1 (TRUE) or 0.
+Both sides of AND/OR are always evaluated: there is no short-circuit on data,
+so a query with a type error fails whatever the rows contain.
 
 ### Errors
 
@@ -657,6 +762,9 @@ right name is the planner's job.
   exact (`0.1 + 0.2 != 0.3`, see rule 6) and NaN equals nothing, so a Float
   join would silently miss rows.
 - Integer, String and Boolean keys are allowed.
+- **NULL keys never match** (step 8): a row whose key is NULL is not put in
+  the hash table, and a probe row whose key is NULL is skipped. Each column of
+  the output keeps its source column's `nullable` flag.
 
 **Errors**, all from `open()`, before any row of either input is read:
 
