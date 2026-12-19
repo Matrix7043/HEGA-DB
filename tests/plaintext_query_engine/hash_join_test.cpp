@@ -730,6 +730,30 @@ TEST(HashJoinTest, OpenAfterAFailedOpenGivesEachPairOnce)
     EXPECT_EQ(rowsOf(drain(join)).size(), 5u);
 }
 
+TEST(HashJoinTest, FailedOpenUnderAnotherOperatorLeavesNothingOpen)
+{
+    // A parent treats a failed child open() as "nothing to close": the filter
+    // returns the error without calling the join's close(), and its own
+    // close() does nothing because the filter never opened. So the join must
+    // clean up inside open(), or the plan can't run again.
+    Table const users = fixtures::usersTable();
+    Table const orders = fixtures::ordersTable();
+    auto probe = std::make_unique<FakeOperator>(orders.schema(), std::vector<Batch> { batchOf(orders, { 0, 1, 2, 3, 4, 5 }) });
+    probe->failOpen = true;
+    FakeOperator* probeSpy = probe.get();
+    auto join = std::make_unique<HashJoinOperator>(
+        JoinInput { scan(users, 4), "users", "id" },
+        JoinInput { std::move(probe), "orders", "user_id" });
+    FilterOperator filter { std::move(join), cmp(ComparisonOp::GT, col("orders.amount"), lit(0.0)) };
+    ASSERT_FALSE(execute(filter).ok());
+
+    probeSpy->failOpen = false;
+    Result<Table> const again = execute(filter);
+
+    ASSERT_TRUE(again.ok()) << again.status().message();
+    EXPECT_EQ(again.value().rowCount(), 5u);
+}
+
 TEST(HashJoinTest, OutputSchemaStaysValidAfterClose)
 {
     Table const users = fixtures::usersTable();
