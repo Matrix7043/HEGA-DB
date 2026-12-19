@@ -1,5 +1,5 @@
-#ifndef PLAINTEXT_QUERY_ENGINE_HASH_JOIN_OPERATOR
-#define PLAINTEXT_QUERY_ENGINE_HASH_JOIN_OPERATOR
+#ifndef PLAINTEXT_QUERY_ENGINE_HASH_JOIN_OPERATOR_H
+#define PLAINTEXT_QUERY_ENGINE_HASH_JOIN_OPERATOR_H
 
 #include "hegadb/plaintext_query_engine/Batch.h"
 #include "hegadb/plaintext_query_engine/Operator.h"
@@ -7,10 +7,14 @@
 #include "hegadb/plaintext_query_engine/Schema.h"
 #include "hegadb/plaintext_query_engine/Status.h"
 #include "hegadb/plaintext_query_engine/Table.h"
+#include "hegadb/plaintext_query_engine/Value.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace hegadb::plaintext {
 
@@ -30,6 +34,7 @@ public:
     void close() override;
 
 private:
+    Status prepare();
     Status buildSchema();
     Status buildHashTable();
 
@@ -44,4 +49,4 @@ private:
 
 }
 
-#endif // !PLAINTEXT_QUERY_ENGINE_HASH_JOIN_OPERATOR
+#endif // !PLAINTEXT_QUERY_ENGINE_HASH_JOIN_OPERATOR_H
