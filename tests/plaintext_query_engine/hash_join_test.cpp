@@ -434,6 +434,24 @@ TEST(HashJoinTest, ProjectionAboveAJoin)
     EXPECT_EQ(columnValues(result.value(), "users.name"), strings({ "alice", "alice", "carol", "bob", "carol" }));
 }
 
+TEST(HashJoinTest, JoinAboveAProjection)
+{
+    // A projection's output schema exists only once it is open, so the join
+    // must open its children before it reads their schemas.
+    Table const users = fixtures::usersTable();
+    Table const orders = fixtures::ordersTable();
+    HashJoinOperator join {
+        JoinInput { std::make_unique<ProjectionOperator>(scan(users, 4), Names { "id", "name" }), "users", "id" },
+        JoinInput { scan(orders, 2), "orders", "user_id" },
+    };
+
+    Result<Table> const result = execute(join);
+
+    ASSERT_TRUE(result.ok()) << result.status().message();
+    EXPECT_EQ(result.value().rowCount(), 5u);
+    EXPECT_EQ(namesOf(result.value().schema()).size(), 5u); // users.id, users.name, 3 orders columns
+}
+
 TEST(HashJoinTest, ExecuteGivesTheJoinedTable)
 {
     Table const users = fixtures::usersTable();
@@ -572,6 +590,23 @@ TEST(HashJoinTest, KeyErrorsComeBeforeAnyRowIsRead)
     EXPECT_EQ(probeSpy->nexts, 0);
 }
 
+TEST(HashJoinTest, NameClashIsFoundBeforeAnyRowIsRead)
+{
+    // Different keys, same qualifier: t.id comes from both sides. That is
+    // known from the schemas alone, so no build row may be read first.
+    Table const users = fixtures::usersTable();
+    Table const orders = fixtures::ordersTable();
+    auto build = std::make_unique<FakeOperator>(users.schema(), std::vector<Batch> { batchOf(users, { 0, 1 }) });
+    FakeOperator* buildSpy = build.get();
+    HashJoinOperator join {
+        JoinInput { std::move(build), "t", "id" },
+        JoinInput { scan(orders, 2), "t", "user_id" },
+    };
+
+    EXPECT_EQ(openCode(join), StatusCode::AlreadyExists);
+    EXPECT_EQ(buildSpy->nexts, 0);
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle, with fake children
 // ---------------------------------------------------------------------------
@@ -673,6 +708,26 @@ TEST(HashJoinTest, ProbeNextErrorIsReturnedByNext)
     ASSERT_FALSE(result.ok());
     EXPECT_EQ(result.status().code(), StatusCode::Internal);
     join.close();
+}
+
+TEST(HashJoinTest, OpenAfterAFailedOpenGivesEachPairOnce)
+{
+    // A failed open() must not leave half a hash table behind for the next
+    // open() to add to.
+    Table const users = fixtures::usersTable();
+    Table const orders = fixtures::ordersTable();
+    auto probe = std::make_unique<FakeOperator>(orders.schema(), std::vector<Batch> { batchOf(orders, { 0, 1, 2, 3, 4, 5 }) });
+    probe->failOpen = true;
+    FakeOperator* probeSpy = probe.get();
+    HashJoinOperator join {
+        JoinInput { scan(users, 4), "users", "id" },
+        JoinInput { std::move(probe), "orders", "user_id" },
+    };
+    ASSERT_EQ(openCode(join), StatusCode::Internal);
+
+    probeSpy->failOpen = false;
+
+    EXPECT_EQ(rowsOf(drain(join)).size(), 5u);
 }
 
 TEST(HashJoinTest, OutputSchemaStaysValidAfterClose)
