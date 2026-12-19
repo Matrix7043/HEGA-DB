@@ -31,6 +31,7 @@ add_executable(pqe_tests
     projection_test.cpp
     execute_test.cpp
     hash_join_test.cpp
+    plan_cleanup_test.cpp
 )
 
 target_link_libraries(pqe_tests
