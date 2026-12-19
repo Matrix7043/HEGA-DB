@@ -29,3 +29,13 @@ target_include_directories(hegadb_plaintext_query_engine
 )
 
 # Tests live in the global tests/ tree: see tests/plaintext_query_engine/.
+
+# Benchmarks: off by default, never registered with ctest (a measurement, not
+# a pass/fail test). Build them in Release:
+#   cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DPQE_BUILD_BENCH=ON
+option(PQE_BUILD_BENCH "Build the plaintext query engine benchmarks" OFF)
+if(PQE_BUILD_BENCH)
+  add_executable(pqe_join_bench bench/join_bench.cpp)
+  target_link_libraries(pqe_join_bench PRIVATE hegadb_plaintext_query_engine)
+  target_compile_options(pqe_join_bench PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
+endif()
