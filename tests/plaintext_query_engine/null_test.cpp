@@ -64,6 +64,7 @@ using hegadb::plaintext::Schema;
 using hegadb::plaintext::Status;
 using hegadb::plaintext::StatusCode;
 using hegadb::plaintext::Table;
+using hegadb::plaintext::typeOf;
 using hegadb::plaintext::toString;
 using hegadb::plaintext::Value;
 using hegadb::plaintext::fixtures::appendRows;
@@ -176,6 +177,18 @@ TEST(NullSchemaTest, SchemaKeepsTheNullableFlag)
 
     EXPECT_FALSE(schema.column(0).nullable);
     EXPECT_TRUE(schema.column(1).nullable);
+}
+
+TEST(NullSchemaTest, NullIsAValueTypeNotAColumnType)
+{
+    // typeOf(NULL) is DataType::Null, but no column can have that type:
+    // a column holds Integers (say) that may be missing, never "only NULLs".
+    EXPECT_EQ(typeOf(kNull), DataType::Null);
+
+    Schema schema;
+    Status const status = schema.addColumn({ "nothing", DataType::Null });
+    EXPECT_EQ(status.code(), StatusCode::InvalidArgument);
+    EXPECT_EQ(schema.size(), 0u) << "a failed add changes nothing";
 }
 
 TEST(NullColumnTest, NullableColumnAcceptsNull)
