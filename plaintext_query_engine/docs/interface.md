@@ -29,7 +29,7 @@ the engine depends on no other HEGA-DB module.
 | `std::string` | `String` | bytes, compared case-sensitively |
 | `bool` | `Boolean` | `true` / `false` |
 | `double` | `Float` | IEEE 754 double, incl. `inf`, `-inf`, `NaN` |
-| `std::monostate` | *(none)* | NULL. It has no type: `typeOf` requires `!isNull(value)` (precondition, asserted) |
+| `std::monostate` | `Null` | NULL, a missing value. `Null` is a type of **values** only, never of a column (below) |
 
 `isNumeric(value)` is true for `Integer` and `Float` only. A `String` that looks
 like a number (`'42'`) is **not** numeric: the engine never parses strings.
@@ -266,6 +266,7 @@ main's transport types. `{ "id", DataType::Integer }` is nullable;
 | Order | Columns keep the order they were added in. `column(i)` is the i-th column added, counting from 0 |
 | Unique names | No two columns share a name. `addColumn` with a taken name returns `AlreadyExists` |
 | Non-empty names | `addColumn` with an empty name returns `InvalidArgument` |
+| No `Null` columns | `addColumn` with type `DataType::Null` returns `InvalidArgument` (step 8) |
 | Failed add | Changes nothing. The schema is exactly as it was before the call |
 | Case | **Case-sensitive**: `name`, `Name` and `NAME` are three different columns |
 | Lookup | `indexOf(name)` returns the column's position, or `std::nullopt` when there is no such column. It never returns a magic value such as `-1` |
@@ -375,7 +376,10 @@ after the table is destroyed or moved from.
   with `TypeMismatch`, naming the column.
 - A **literal**: `lit(Value { std::monostate {} })`.
 
-NULL fits a nullable column of **any** type: it has no type of its own.
+NULL fits a nullable column of **any** type. `typeOf(NULL)` is `DataType::Null`, but
+`Null` is never a column's type: `Schema::addColumn` rejects it with
+`InvalidArgument`. A column holds values of one real type, some of them
+missing, never "only NULLs".
 
 ### Comparisons with NULL are unknown
 
@@ -384,7 +388,7 @@ If either side of a comparison is NULL in a row, the comparison is
 `age = NULL` is unknown for **every** row, even the rows whose age is NULL.
 (Finding NULLs needs `IS NULL`, which is not in the engine yet.)
 
-**A NULL literal is not type-checked.** It has no type, so it fits any column
+**A NULL literal is not type-checked.** `isComparable` is never asked about it, so it fits any column
 and any operator (even `active < NULL` on a Boolean column), and the
 comparison is unknown for every row. Errors that don't depend on types still
 come first: an unknown column next to a NULL literal is `NotFound`, and a
