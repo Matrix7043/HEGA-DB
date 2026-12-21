@@ -39,13 +39,13 @@ target_link_libraries(pqe_tests
     PRIVATE
         hegadb_plaintext_query_engine
         GTest::gtest_main
+        hegadb_warnings
 )
 
+# hegadb_warnings (top-level CMakeLists.txt) gives -Wall -Wextra -Wpedantic.
+# The engine also builds with -Wconversion -Werror, so its tests do too.
 target_compile_options(pqe_tests
     PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
         -Wconversion
         -Werror
 )
