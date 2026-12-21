@@ -14,6 +14,7 @@ namespace hegadb::plaintext {
 struct ColumnDef {
     std::string name;
     DataType type;
+    bool nullable { true };
 };
 
 class Schema {

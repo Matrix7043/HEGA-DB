@@ -1,7 +1,7 @@
-#include <cstddef>
 #include <hegadb/plaintext_query_engine/Table.h>
 
 #include <cassert>
+#include <cstddef>
 #include <string>
 #include <utility>
 
@@ -12,7 +12,7 @@ Table::Table(std::string name, Schema schema)
     , schema_(std::move(schema))
 {
     for (std::size_t i = 0; i < schema_.size(); i++) {
-        columns_.push_back(Column(schema_.column(i).type));
+        columns_.push_back(Column(schema_.column(i).type, schema_.column(i).nullable));
     }
 }
 

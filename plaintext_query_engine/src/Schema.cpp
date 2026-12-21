@@ -1,3 +1,4 @@
+#include "hegadb/plaintext_query_engine/Status.h"
 #include <hegadb/plaintext_query_engine/Schema.h>
 
 #include <cassert>
@@ -12,6 +13,10 @@ Status Schema::addColumn(ColumnDef const& column)
 
     if (indexOf(column.name))
         return Status::alreadyExists("column '" + column.name + "' already exists");
+
+    if (column.type == DataType::Null) {
+        return Status::invalidArgument("column '" + column.name + "' cannot have type as null");
+    }
 
     columns_.push_back(column);
     return Status(); // defaults to Ok

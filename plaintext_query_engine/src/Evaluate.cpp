@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <format>
 #include <functional>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -19,12 +20,73 @@ namespace {
 template<typename T>
 inline constexpr bool alwaysFalse = false;
 
+using Mask3VT = std::vector<std::optional<std::uint8_t>>;
+
+Mask toMask(Mask3VT const& mask)
+{
+    Mask result;
+    result.reserve(mask.size());
+    for (auto const& m : mask) {
+        result.push_back(m.value_or(0u));
+    }
+    return result;
+}
+
+Mask3VT and3VTMasks(Mask3VT const& a, Mask3VT const& b)
+{
+    assert(a.size() == b.size() && "masks must be of equal size for 'and' operation");
+    Mask3VT r(a.size(), 0);
+    for (std::size_t i = 0; i < a.size(); i++) {
+        if (!a[i].has_value() && !b[i].has_value())
+            r[i] = std::nullopt;
+        else if (!a[i].has_value())
+            r[i] = b[i].value() > 0 ? std::nullopt : std::optional<std::uint8_t> { 0 };
+        else if (!b[i].has_value())
+            r[i] = a[i].value() > 0 ? std::nullopt : std::optional<std::uint8_t> { 0 };
+        else
+            r[i] = a[i].value() && b[i].value() ? 1 : 0;
+    }
+    return r;
+}
+
+Mask3VT or3VTMasks(Mask3VT const& a, Mask3VT const& b)
+{
+    assert(a.size() == b.size() && "masks must be of equal size for 'or' operation");
+    Mask3VT r(a.size(), 0);
+    for (std::size_t i = 0; i < a.size(); i++) {
+        if (!a[i].has_value() && !b[i].has_value())
+            r[i] = std::nullopt;
+        else if (!a[i].has_value())
+            r[i] = b[i].value() > 0 ? std::optional<std::uint8_t> { 1 } : std::nullopt;
+        else if (!b[i].has_value())
+            r[i] = a[i].value() > 0 ? std::optional<std::uint8_t> { 1 } : std::nullopt;
+        else
+            r[i] = a[i].value() || b[i].value() ? 1 : 0;
+    }
+    return r;
+}
+
+Mask3VT not3VTMask(Mask3VT const& a)
+{
+    Mask3VT r(a.size(), 0);
+    for (std::size_t i = 0; i < a.size(); i++) {
+        if (!a[i].has_value())
+            r[i] = std::nullopt;
+        else
+            r[i] = a[i].value() ? 0 : 1;
+    }
+    return r;
+}
+
 // Precondition: isComparable(op, typeOf(value1), typeOf(value2)) was checked.
 template<typename Cmp>
-bool compareValues(Value const& value1, Value const& value2, Cmp cmp)
+std::optional<bool> compareValues(Value const& value1, Value const& value2, Cmp cmp)
 {
     auto const t1 = typeOf(value1);
     auto const t2 = typeOf(value2);
+    if (t1 == DataType::Null || t2 == DataType::Null) {
+        return std::nullopt;
+    }
     if ((t1 == DataType::Float && t2 == DataType::Integer)
         || (t2 == DataType::Float && t1 == DataType::Integer)) {
         return cmp(numericAsDouble(value1), numericAsDouble(value2));
@@ -33,9 +95,9 @@ bool compareValues(Value const& value1, Value const& value2, Cmp cmp)
 }
 
 template<typename Cmp>
-Result<Mask> compareOp(Value const& value, ComparisonOp op, Column const* column, std::string const& colName, Cmp cmp)
+Result<Mask3VT> compareOp(Value const& value, ComparisonOp op, Column const* column, std::string const& colName, Cmp cmp)
 {
-    if (!isComparable(op, column->type(), typeOf(value))) {
+    if (!isNull(value) && !isComparable(op, column->type(), typeOf(value))) {
         return Status::typeMismatch(
             std::format("incompatible: column '{}' type '{}' and literal type '{}'",
                 colName, toString(column->type()), toString(typeOf(value))));
@@ -44,7 +106,7 @@ Result<Mask> compareOp(Value const& value, ComparisonOp op, Column const* column
     auto size = column->size();
     auto const& values = column->values();
 
-    Mask result(size, false);
+    Mask3VT result(size, false);
     for (std::size_t i = 0; i < size; i++) {
         result[i] = cmp(values[i], value);
     }
@@ -52,7 +114,7 @@ Result<Mask> compareOp(Value const& value, ComparisonOp op, Column const* column
 }
 
 template<typename Cmp>
-Result<Mask> compareOp(Column const* column1, std::string const& col1Name, Column const* column2, std::string const& col2Name, ComparisonOp op, Cmp cmp)
+Result<Mask3VT> compareOp(Column const* column1, std::string const& col1Name, Column const* column2, std::string const& col2Name, ComparisonOp op, Cmp cmp)
 {
 
     if (!isComparable(op, column1->type(), column2->type())) {
@@ -65,7 +127,7 @@ Result<Mask> compareOp(Column const* column1, std::string const& col1Name, Colum
     auto const& values1 = column1->values();
     auto const& values2 = column2->values();
 
-    Mask result(size, false);
+    Mask3VT result(size, false);
     for (std::size_t i = 0; i < size; i++) {
         result[i] = cmp(values1[i], values2[i]);
     }
@@ -73,21 +135,21 @@ Result<Mask> compareOp(Column const* column1, std::string const& col1Name, Colum
 }
 
 template<typename Cmp>
-Result<Mask> compareOp(Literal const& left, Literal const& right, ComparisonOp op, std::size_t rowCount, Cmp cmp)
+Result<Mask3VT> compareOp(Literal const& left, Literal const& right, ComparisonOp op, std::size_t rowCount, Cmp cmp)
 {
     auto const& lv = left.value;
     auto const& rv = right.value;
 
-    if (!isComparable(op, typeOf(lv), typeOf(rv))) {
+    if (!isNull(lv) && !isNull(rv) && !isComparable(op, typeOf(lv), typeOf(rv))) {
         return Status::typeMismatch(std::format("incompatible literal types '{}' and '{}' for comparison",
             toString(typeOf(lv)), toString(typeOf(rv))));
     }
 
-    return Mask(rowCount, cmp(lv, rv));
+    return Mask3VT(rowCount, cmp(lv, rv));
 }
 
 template<typename... Args>
-Result<Mask> compareOpDispatcher(ComparisonOp op, Args&&... args)
+Result<Mask3VT> compareOpDispatcher(ComparisonOp op, Args&&... args)
 {
     auto makeCmp = [](auto cmp) {
         return [cmp](Value const& x, Value const& y) {
@@ -122,7 +184,7 @@ Result<Column const*> checkColumn(ColumnRef const& column, Table const& table)
 }
 
 // col - op - lit, right side literal parser
-Result<Mask> compareLitAndCol(ComparisonOp op, Literal const& literal, Expr const& expr, Table const& table)
+Result<Mask3VT> compareLitAndCol(ComparisonOp op, Literal const& literal, Expr const& expr, Table const& table)
 {
     auto const& value = literal.value;
     if (std::holds_alternative<ColumnRef>(expr.node)) {
@@ -135,7 +197,7 @@ Result<Mask> compareLitAndCol(ComparisonOp op, Literal const& literal, Expr cons
     return Status::invalidArgument("literal can only be compared with ColumnRef or Literal");
 }
 
-Result<Mask> compareCols(ComparisonOp op, ColumnRef const& left, ColumnRef const& right, Table const& table)
+Result<Mask3VT> compareCols(ComparisonOp op, ColumnRef const& left, ColumnRef const& right, Table const& table)
 {
 
     PQE_ASSIGN_OR_RETURN(auto leftCol, checkColumn(left, table));
@@ -144,12 +206,10 @@ Result<Mask> compareCols(ComparisonOp op, ColumnRef const& left, ColumnRef const
     return compareOpDispatcher(op, leftCol, left.name, rightCol, right.name, op);
 }
 
-}
-
-Result<Mask> evaluate(Expr const& expr, Table const& table)
+Result<Mask3VT> evaluate3VT(Expr const& expr, Table const& table)
 {
     return std::visit(
-        [&table](auto const& node) -> Result<Mask> {
+        [&table](auto const& node) -> Result<Mask3VT> {
             using T = std::decay_t<decltype(node)>;
             if constexpr (std::is_same_v<T, Literal>) {
 
@@ -188,8 +248,8 @@ Result<Mask> evaluate(Expr const& expr, Table const& table)
                     return Status::invalidArgument("left or/and right expr pointer must not be nullptr in logical expr");
                 }
 
-                auto left = evaluate(*node.left, table);
-                auto right = evaluate(*node.right, table);
+                auto left = evaluate3VT(*node.left, table);
+                auto right = evaluate3VT(*node.right, table);
 
                 if (!left.ok() || !right.ok()) {
                     return left.ok() ? right.status() : left.status(); // L to R parsing, hence left status is returned first
@@ -197,9 +257,9 @@ Result<Mask> evaluate(Expr const& expr, Table const& table)
 
                 switch (node.op) {
                 case LogicalOp::And:
-                    return andMasks(left.value(), right.value());
+                    return and3VTMasks(left.value(), right.value());
                 case LogicalOp::Or:
-                    return orMasks(left.value(), right.value());
+                    return or3VTMasks(left.value(), right.value());
                 }
 
                 return Status::internal("unknown logical operator");
@@ -210,15 +270,23 @@ Result<Mask> evaluate(Expr const& expr, Table const& table)
                     return Status::invalidArgument("child expr pointer must not be nullptr in not expr");
                 }
 
-                PQE_ASSIGN_OR_RETURN(auto result, evaluate(*node.child, table));
-                return notMask(result);
+                PQE_ASSIGN_OR_RETURN(auto result, evaluate3VT(*node.child, table));
+                return not3VTMask(result);
 
             } else {
-                static_assert(alwaysFalse<T>, "evaluate: alternative of 'Expr' not handled");
-                return Mask(table.rowCount(), false);
+                static_assert(alwaysFalse<T>, "evaluate3VT: alternative of 'Expr' not handled");
+                return Mask3VT(table.rowCount(), false);
             }
         },
         expr.node);
+}
+
+}
+
+Result<Mask> evaluate(Expr const& expr, Table const& table)
+{
+    PQE_ASSIGN_OR_RETURN(auto result, evaluate3VT(expr, table));
+    return toMask(result);
 }
 
 }
