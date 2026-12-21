@@ -200,13 +200,13 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 
 ### Status codes
 
-| Code | Meaning | Returned by (so far) | gRPC code (step 9) |
+| Code | Meaning | Returned by (so far) | gRPC code (step 10) |
 | --- | --- | --- | --- |
 | `Ok` | Success | every fallible function | `OK` |
-| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child, an empty join qualifier | `INVALID_ARGUMENT` |
-| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
-| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `ALREADY_EXISTS` |
-| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), a value of the wrong type for a column, or NULL in a NOT NULL column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` (key types differ, or a Float key) | **none**. gRPC has no such code, so step 9 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
+| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child, an empty join qualifier. `validate(Plan)`: see [its rules](#validate). `executeStreaming`: an empty sink | `INVALID_ARGUMENT` |
+| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. `validate(Plan)`: an unknown table or column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
+| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open` and `validate(Plan)`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `ALREADY_EXISTS` |
+| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), a value of the wrong type for a column, or NULL in a NOT NULL column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` and `validate(Plan)` (key types differ, or a Float key) | **none**. gRPC has no such code, so step 10 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
 | `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
 | `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
 | `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `INTERNAL` |
@@ -535,6 +535,16 @@ andExpr(cmp(ComparisonOp::GTE, col("age"), lit(30)),
 
 (`and`, `or` and `not` are reserved words in C++, hence the `Expr` suffix.)
 
+**Copying a tree** (step 9). `Expr` can't be copied, because a node owns its
+children. `clone(expr)` returns a **deep copy**: new nodes all the way down,
+with the same operators, column names, qualifiers and literal values. A null
+child stays null. The copy doesn't depend on the original, which may be
+destroyed first.
+
+```cpp
+Expr clone(Expr const& expr);
+```
+
 ### evaluate
 
 ```cpp
@@ -805,3 +815,153 @@ with schema `root.outputSchema()`.
 - `close()` is called **exactly once, always**: also after a failed `open()`,
   because a parent may have opened its children before failing.
 - The plan can be executed again afterwards, with the same result.
+
+## Plans and the engine facade
+
+*(Step 9.)* A `Plan` is everything the engine needs for one query, in engine
+types only: no protobuf, no gRPC, no catalog. The engine service (step 10)
+fills it from an `EngineRequest`; tests build it in code. The facade
+(`Engine.h`) is the library's one public entry point: give it a plan, get
+rows back.
+
+```
+EngineRequest ──(step 10)──▶ Plan ──validate──▶ buildOperatorTree ──▶ operators ──▶ rows
+```
+
+### Plan
+
+```cpp
+// Plan.h
+struct JoinSpec {                  // mirrors main's JoinClause (equi-join)
+    std::string leftTable;
+    std::string leftColumn;
+    std::string rightTable;
+    std::string rightColumn;
+};
+
+inline constexpr std::size_t kDefaultBatchSize = 1024;
+
+struct Plan {
+    std::map<std::string, Table> tables;      // by name; key == table.name()
+    std::map<std::string, Mask> masks;        // decrypted filter results, per table
+    std::map<std::string, Expr> predicates;   // plaintext filters, per table
+    std::optional<JoinSpec> join;
+    std::vector<std::string> projection;      // empty means *
+    std::size_t batchSize = kDefaultBatchSize;
+};
+
+Status validate(Plan const& plan);
+```
+
+| Field | Meaning |
+| --- | --- |
+| `tables` | The tables the query reads, each stored under its own name. One table without a join, exactly the join's two with one |
+| `masks` | For a table, a `Mask` with one flag per row of that table: the **host's decrypted filter result**. Non-zero keeps the row (as `FilterOperator`'s mask mode) |
+| `predicates` | For a table, an `Expr` evaluated on that table's rows. For **plaintext reference tests**: it lets a test compare the encrypted path's mask with the same filter done in plaintext |
+| `join` | An inner equi-join `leftTable.leftColumn = rightTable.rightColumn`, or none |
+| `projection` | The output columns, in order. Empty or `{"*"}`: every column. With a join, names are **qualified** (`users.name`) |
+| `batchSize` | Rows per scan batch. Changes how rows are grouped into batches, never which rows come out |
+
+A `Plan` is move-only (it holds `Expr`s). The engine never changes a plan:
+every function takes `Plan const&`, so one plan can be run any number of
+times.
+
+### validate
+
+`validate(plan)` checks the whole plan **before anything is built**, and
+returns the first problem it finds, in this order:
+
+| # | Rule | Code |
+| --- | --- | --- |
+| 1 | `batchSize` is at least 1 | `InvalidArgument` |
+| 2 | There is at least one table | `InvalidArgument` |
+| 3 | Every table is stored under its own name (`tables["staff"]` holding a table named `employees` is a mistake) | `InvalidArgument`, naming the key |
+| 4 | **With a join:** both join tables are in `tables` | `NotFound`, naming the table |
+| 5 | The join's two tables differ (a self-join needs aliases, which a plan doesn't have yet) | `InvalidArgument` |
+| 6 | No other table is in `tables` | `InvalidArgument`, naming the extra table |
+| 7 | Both key columns exist in their tables | `NotFound`, naming the column |
+| 8 | The key columns have the same type, and it is not Float (same rules as [HashJoinOperator](#hashjoinoperator)) | `TypeMismatch` |
+| 9 | **Without a join:** exactly one table | `InvalidArgument` |
+| 10 | Every mask belongs to a table in the plan | `NotFound`, naming the table |
+| 11 | A mask has exactly `rowCount()` flags (not fewer, and not more either) | `InvalidArgument` |
+| 12 | Every predicate belongs to a table in the plan | `NotFound`, naming the table |
+| 13 | No table has both a mask and a predicate | `InvalidArgument`, naming the table |
+| 14 | A predicate is valid for its table: whatever `evaluate` would return on it (unknown column, type error, bare column, …), found **without reading a row** | `evaluate`'s code |
+| 15 | Projection: `*` is alone | `InvalidArgument` |
+| 16 | Projection with a join: every name is qualified | `InvalidArgument`, naming it |
+| 17 | Every projected name resolves: a qualified name's table is in the plan and has the column; a plain name (no join) is a column of the one table | `NotFound`, naming it |
+| 18 | No column is projected twice. Without a join, `age` and `employees.age` are the **same** column | `AlreadyExists` |
+
+- Masks, predicates and projected names are checked one at a time: rules
+  10–11 for each mask, 12–14 for each predicate, 15–18 for each projected
+  name from left to right. So `{"email", "*"}` reports `email` (rule 17)
+  first. Tests only ever break one rule per plan.
+- A predicate refers to **its own table's** columns only: a filter on `users`
+  can't use `orders.amount`. Use plain names (`age`) or names qualified with
+  that table (`employees.age`).
+- Without a join, the projection may use plain or qualified names; the
+  output column has the table's own name (`employees.age` → `age`).
+- Messages follow [Messages](#messages): names, never values.
+
+### buildOperatorTree
+
+```cpp
+// PlanBuilder.h
+Result<std::unique_ptr<Operator>> buildOperatorTree(Plan const& plan);
+Result<std::unique_ptr<Operator>> buildOperatorTree(Plan&&) = delete;
+```
+
+Validates the plan (returning `validate`'s error, and no tree), then builds
+it from the step 6 and 7 operators, unchanged:
+
+```
+ProjectionOperator  projection (or *)
+  └─ HashJoinOperator  build: left, probe: right        (only with a join)
+       ├─ FilterOperator  mask or predicate of left     (only if given)
+       │    └─ ScanOperator  left table, batchSize
+       └─ FilterOperator  mask or predicate of right    (only if given)
+            └─ ScanOperator  right table, batchSize
+```
+
+- **Left is the build side**, right is the probe side, so the output columns
+  are the left table's, then the right table's, as in SQL's `SELECT *`.
+- A mask goes to `FilterOperator`'s mask mode (copied); a predicate to its
+  predicate mode, as a `clone`, so the plan keeps its own.
+- The root is always a `ProjectionOperator`.
+- **Lifetime.** The scans refer to the plan's tables, so the tree must not
+  outlive the plan. Building from a temporary plan doesn't compile.
+
+### execute and executeStreaming
+
+```cpp
+// Engine.h
+using BatchSink = std::function<Status(Table const& batch)>;
+
+Result<Table> execute(Plan const& plan);
+Status executeStreaming(Plan const& plan, BatchSink sink);
+```
+
+**`execute(plan)`** builds the tree and runs it with
+[`execute(Operator&)`](#execute): one table named `"result"`, every row, the
+output schema even when no row passes.
+
+**`executeStreaming(plan, sink)`** builds the tree, then calls `sink` once
+per output batch, in order, with that batch's rows (a `Table` with the
+output schema). For a host that sends rows on as they come, instead of
+holding the whole result.
+
+| Situation | Result |
+| --- | --- |
+| Every batch delivered | `Ok` |
+| No row passes | `Ok`, and the sink is **never called** |
+| Invalid plan | `validate`'s error; the sink is never called |
+| `open()` or `next()` fails | That error; no further calls to the sink |
+| The sink returns an error (say the client went away) | That error, unchanged; no further `next()` or sink call |
+| Empty `sink` (`BatchSink {}`) | `InvalidArgument`, before anything else |
+
+In every case the tree is **closed exactly once** before returning, as in
+`execute(Operator&)`.
+
+Both functions give **the same rows in the same order**: concatenating the
+streamed batches gives `execute(plan)`'s table.
+
