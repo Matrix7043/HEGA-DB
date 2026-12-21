@@ -51,3 +51,26 @@ message DropTableRequest {
 message DropTableResponse {
   uint64 version = 1;
 }
+
+message SuscriberRequest{}
+
+message CatalogSnapshotPayload{
+  repeated TableSchema tables = 1;
+}
+
+message TableCreatedPayload{
+  TableScehema table = 1;
+}
+
+message TableDroppedPayload{
+  string table_name=1;
+}
+
+message CatalogEvent{
+  uint 64 version =1;
+  oneof payload{
+    CatalogSnapshotPayload snapshot =2;
+    TableCraetedPayload table_created = 3;
+    TableDroppedPayload table_dropped =4;
+  }
+}

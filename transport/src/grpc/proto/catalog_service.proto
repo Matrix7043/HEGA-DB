@@ -21,4 +21,6 @@ service CatalogService {
   rpc DropTable(hegadb.protocol.catalog.DropTableRequest)
     returns (hegadb.protocol.catalog.DropTableResponse);
 
+  rpc Suscribe(hegadb.protocol.catalog.SuscribeRequest)
+    return (stream hegadb.protocol.catalof.CatalogEvent);
 }
