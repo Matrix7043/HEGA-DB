@@ -7,13 +7,18 @@
 #include <hegadb/logging/LoggingConfig.h>
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
 #include <hegadb/server/execution/QueryExecutor.h>
+#include <hegadb/server/monitoring/ResourceHeartbeat.h>
 #include <hegadb/server/storage/StorageManager.h>
 #include <hegadb/transport/CatalogMutationClientTransportFactory.h>
 #include <hegadb/transport/ServerTransport.h>
 #include <hegadb/transport/ServerTransportFactory.h>
 #include <hegadb/transport/grpc/GrpcServer.h>
 
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
+#include <string>
 #include <sys/stat.h>
 #include <unordered_map>
 
@@ -21,8 +26,33 @@ int main(int argc, char** argv)
 {
     hegadb::logging::LoggingConfig logging_config;
     logging_config.console_enabled = true;
+    logging_config.file_enabled = true;
+    logging_config.file_path = "logs/hega-db.log";
     logging_config.level = spdlog::level::info;
+
+    if (char const* log_file_env = std::getenv("HEGADB_LOG_FILE"); log_file_env && *log_file_env) {
+        logging_config.file_path = log_file_env;
+    }
+    if (char const* log_level_env = std::getenv("HEGADB_LOG_LEVEL"); log_level_env && *log_level_env) {
+        logging_config.level = hegadb::logging::logLevelEnumParser(log_level_env);
+    }
+
+    if (logging_config.file_enabled) {
+        auto parent = std::filesystem::path(logging_config.file_path).parent_path();
+        if (!parent.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(parent, ec);
+        }
+    }
+
     hegadb::logging::initialize(logging_config);
+
+    int heartbeat_sec = 30;
+    if (char const* hb_env = std::getenv("HEGADB_HEARTBEAT_SEC"); hb_env && *hb_env) {
+        heartbeat_sec = std::atoi(hb_env);
+    }
+    hegadb::server::monitoring::ResourceHeartbeat heartbeat { std::chrono::seconds(heartbeat_sec) };
+    heartbeat.start();
 
     std::string server_address = "0.0.0.0:50051";
 
@@ -142,6 +172,9 @@ int main(int argc, char** argv)
     hegadb::logging::info("HEGA-DB Server ready.");
 
     server->wait();
+
+    heartbeat.stop();
+    hegadb::logging::shutdown();
 
     return 0;
 }

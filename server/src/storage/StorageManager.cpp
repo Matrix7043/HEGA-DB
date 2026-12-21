@@ -5,6 +5,7 @@
 #include <hegadb/server/storage/SegmentWriter.h>
 #include <hegadb/server/storage/StorageFormat.h>
 #include <hegadb/server/storage/StorageManager.h>
+#include <hegadb/server/monitoring/ScopedMonitor.h>
 #include <hegadb/server/storage/TableManifest.h>
 
 #include <openfhe.h>
@@ -133,6 +134,10 @@ private:
                                       manifest_.table_name, current_block_, total_blocks_);
                 return std::nullopt;
             }
+
+            monitoring::ScopedMonitor batch_mon("storage.next_batch", {}, spdlog::level::debug, true);
+            batch_mon.field("table", manifest_.table_name)
+                .field("block", current_block_);
 
             hegadb::logging::trace("Reading block {}/{} for table '{}'",
                                   current_block_ + 1, total_blocks_, manifest_.table_name);

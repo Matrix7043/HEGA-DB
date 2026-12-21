@@ -1,7 +1,33 @@
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
+#include <hegadb/server/monitoring/ScopedMonitor.h>
 #include <hegadb/server/result/ResultEncoder.h>
 
 namespace hegadb::server {
+
+namespace {
+
+char const* statementTypeName(protocol::ExecuteQuery const& request)
+{
+    if (!request.has_statement()) {
+        return "NONE";
+    }
+    auto const& stmt = request.statement();
+    if (stmt.has_select_statement()) {
+        return "SELECT";
+    }
+    if (stmt.has_insert_statement()) {
+        return "INSERT";
+    }
+    if (stmt.has_create_table_statement()) {
+        return "CREATE_TABLE";
+    }
+    if (stmt.has_drop_table_statement()) {
+        return "DROP_TABLE";
+    }
+    return "UNKNOWN";
+}
+
+} // namespace
 
 ExecuteQueryReceiver::ExecuteQueryReceiver(
     std::shared_ptr<catalog::Catalog const> catalog,
@@ -14,10 +40,18 @@ ExecuteQueryReceiver::ExecuteQueryReceiver(
 protocol::QueryResponse ExecuteQueryReceiver::executeQuery(
     protocol::ExecuteQuery const& request)
 {
+    std::string const req_id = request.has_request_id() ? request.request_id().value() : "";
+    monitoring::ScopedMonitor monitor("query.request", req_id, spdlog::level::info, true);
+    monitor.field("stmt", statementTypeName(request))
+        .field("req_bytes", request.ByteSizeLong())
+        .field("params", request.parameters_size());
 
     // Validate protocol version
     std::string error_message;
     if (!validateProtocolVersion(request.protocol_version(), error_message)) {
+        monitor.setStatus("ERROR")
+            .setLevel(spdlog::level::warn)
+            .field("error", "unsupported_protocol_version");
         return createResponse(
             request.protocol_version(),
             request.request_id(),
@@ -50,8 +84,13 @@ protocol::QueryResponse ExecuteQueryReceiver::executeQuery(
         // Encode result
         result::ResultEncoder::encode(exec_result, response);
 
+        monitor.setStatus("OK")
+            .field("resp_bytes", response.ByteSizeLong());
         return response;
     } catch (std::exception const& e) {
+        monitor.setStatus("ERROR")
+            .setLevel(spdlog::level::err)
+            .field("error", e.what());
         return createResponse(
             request.protocol_version(),
             request.request_id(),

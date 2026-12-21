@@ -57,6 +57,10 @@ add_library(hegadb_server
     src/storage/TableManifest.cpp
     src/storage/SegmentWriter.cpp
     src/storage/SegmentReader.cpp
+
+    # Monitoring
+    src/monitoring/ResourceMonitor.cpp
+    src/monitoring/ResourceHeartbeat.cpp
 )
 
 # ============================================================

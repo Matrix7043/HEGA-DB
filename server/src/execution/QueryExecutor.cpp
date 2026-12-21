@@ -3,8 +3,10 @@
 #include <hegadb/server/execution/ExecutionContext.h>
 #include <hegadb/server/execution/ExecutionEngine.h>
 #include <hegadb/server/execution/QueryExecutor.h>
+#include <hegadb/server/monitoring/ScopedMonitor.h>
 #include <hegadb/server/planner/QueryPlanner.h>
 #include <hegadb/transport/types/CatalogTypes.h>
+#include <chrono>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -60,6 +62,9 @@ QueryExecutor::QueryExecutor(
 execution::ExecutionResult QueryExecutor::executeCreateTable(
     protocol::CreateTableStatement const& stmt)
 {
+    monitoring::ScopedMonitor monitor("query.create_table", {}, spdlog::level::info, true);
+    monitor.field("table", stmt.table())
+        .field("columns", stmt.columns_size());
     hegadb::logging::info("[EXECUTOR] Executing CREATE TABLE '{}'", stmt.table());
 
     std::vector<catalog::ColumnSchema> columns;
@@ -93,6 +98,7 @@ execution::ExecutionResult QueryExecutor::executeCreateTable(
     catalog::TableSchema schema(stmt.table(), std::move(columns));
 
     if (!storage_ || !storage_->createTable(schema)) {
+        monitor.setStatus("ERROR");
         hegadb::logging::warn("[EXECUTOR] StorageManager does not support createTable for '{}'", stmt.table());
         throw std::runtime_error(
             "CREATE TABLE '" + stmt.table()
@@ -128,6 +134,8 @@ execution::ExecutionResult QueryExecutor::executeCreateTable(
                 .ordinal = static_cast<uint64_t>(i) });
         }
         try {
+            monitoring::ScopedMonitor cat_mon("catalog.create_table", {}, spdlog::level::debug, false);
+            cat_mon.field("table", stmt.table());
             catalog_mutation_->createTable(std::move(cat_table));
             hegadb::logging::info("[EXECUTOR] Table '{}' registered with catalog microservice", stmt.table());
         } catch (std::exception const& e) {
@@ -147,9 +155,14 @@ execution::ExecutionResult QueryExecutor::executeInsert(
     protocol::InsertStatement const& stmt,
     protocol::ExecuteQuery const& request)
 {
+    std::string const req_id = request.has_request_id() ? request.request_id().value() : "";
+    monitoring::ScopedMonitor monitor("query.insert", req_id, spdlog::level::info, true);
+    monitor.field("table", stmt.table())
+        .field("rows", stmt.rows_size() > 0 ? stmt.rows_size() : 1);
     hegadb::logging::info("[EXECUTOR] Executing INSERT into table '{}'", stmt.table());
 
     if (!storage_ || !catalog_) {
+        monitor.setStatus("ERROR");
         hegadb::logging::warn("[EXECUTOR] StorageManager does not support insert for '{}'", stmt.table());
         throw std::runtime_error("INSERT INTO '" + stmt.table() + "' is not implemented on this server");
     }
@@ -323,12 +336,19 @@ execution::ExecutionResult QueryExecutor::execute(
     }
 
     // Plan query
+    auto const& req_id = context.getRequestId();
     planner::QueryPlanner planner(catalog_);
-    auto plan = planner.plan(select_stmt);
+    execution::ExecutionPlan plan = [&]() {
+        monitoring::ScopedMonitor plan_mon("query.plan", req_id, spdlog::level::info, false);
+        return planner.plan(select_stmt);
+    }();
 
     // Execute plan
     execution::ExecutionEngine engine;
-    return engine.execute(plan, context);
+    monitoring::ScopedMonitor exec_mon("query.execute", req_id, spdlog::level::info, true);
+    auto result = engine.execute(plan, context);
+    exec_mon.field("batches", result.getBatches().size());
+    return result;
 }
 
 } // namespace hegadb::server
