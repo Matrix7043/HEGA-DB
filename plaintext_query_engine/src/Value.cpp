@@ -49,6 +49,8 @@ DataType typeOf(Value const& value) noexcept
             return DataType::Boolean;
         } else if constexpr (std::is_same_v<T, double>) {
             return DataType::Float;
+        } else if constexpr (std::is_same_v<T, std::monostate>) {
+            return DataType::Null;
         } else {
             static_assert(alwaysFalse<T>, "typeOf: a Value alternative is not handled");
         }
@@ -74,6 +76,11 @@ double numericAsDouble(Value const& value) noexcept
     return std::get<double>(value);
 }
 
+bool isNull(Value const& value) noexcept
+{
+    return typeOf(value) == DataType::Null;
+}
+
 std::string toString(Value const& value)
 {
     return std::visit([](auto const& cell) -> std::string {
@@ -86,6 +93,8 @@ std::string toString(Value const& value)
             return cell ? "true" : "false";
         } else if constexpr (std::is_same_v<T, double>) {
             return formatFloat(cell);
+        } else if constexpr (std::is_same_v<T, std::monostate>) {
+            return "NULL";
         } else {
             static_assert(alwaysFalse<T>, "toString: a Value alternative is not handled");
         }

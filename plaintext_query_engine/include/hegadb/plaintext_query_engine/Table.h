@@ -2,6 +2,7 @@
 #define PLAINTEXT_QUERY_ENGINE_TABLE_H
 
 #include "hegadb/plaintext_query_engine/Column.h"
+#include "hegadb/plaintext_query_engine/DataType.h"
 #include "hegadb/plaintext_query_engine/Result.h"
 #include "hegadb/plaintext_query_engine/Schema.h"
 #include "hegadb/plaintext_query_engine/Status.h"
@@ -34,8 +35,9 @@ private:
     {
         assert(row.size() == columns_.size() && "wrong arity");
         for (std::size_t i = 0; i < row.size(); i++) {
-            if (typeOf(row[i]) != columns_[i].type())
+            if (auto t = typeOf(row[i]); t == DataType::Null ? !columns_[i].nullable() : t != columns_[i].type()) {
                 return i;
+            }
         }
         return std::nullopt;
     }

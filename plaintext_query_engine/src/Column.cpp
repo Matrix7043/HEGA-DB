@@ -4,8 +4,9 @@
 
 namespace hegadb::plaintext {
 
-Column::Column(DataType type)
+Column::Column(DataType type, bool nullable)
     : type_(type)
+    , nullable_(nullable)
 {
 }
 
@@ -19,9 +20,17 @@ std::size_t Column::size() const noexcept
     return values_.size();
 }
 
+bool Column::nullable() const noexcept
+{
+    return nullable_;
+}
+
 Status Column::append(Value const& value)
 {
-    if (auto t = typeOf(value); t != type_) {
+    auto t = typeOf(value);
+    if (t == DataType::Null && !nullable()) {
+        return Status::typeMismatch("non-nullable column received value type null");
+    } else if (t != type_ && t != DataType::Null) {
         return Status::typeMismatch("expected: '" + toString(type_) + "' but received: '" + toString(t) + "'");
     }
 

@@ -9,7 +9,7 @@
 
 namespace hegadb::plaintext {
 
-using Value = std::variant<std::int64_t, std::string, bool, double>;
+using Value = std::variant<std::monostate, std::int64_t, std::string, bool, double>;
 
 // DataType the alternative 'value' currently holds
 DataType typeOf(Value const& value) noexcept;
@@ -23,6 +23,8 @@ bool isNumeric(Value const& value) noexcept;
 // Precondition: isNumeric(value). Asserted in debug builds; terminates in release builds.
 // Caveat: integer beyond 2^53 lose precision (see docs/interface.md)
 double numericAsDouble(Value const& value) noexcept;
+
+bool isNull(Value const& value) noexcept;
 
 }
 

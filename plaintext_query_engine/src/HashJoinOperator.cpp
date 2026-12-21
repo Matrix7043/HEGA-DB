@@ -1,3 +1,4 @@
+#include "hegadb/plaintext_query_engine/Value.h"
 #include <hegadb/plaintext_query_engine/HashJoinOperator.h>
 
 #include <hegadb/plaintext_query_engine/DataType.h>
@@ -55,7 +56,10 @@ Status HashJoinOperator::buildHashTable()
     hashTable_.reserve(keyCol->size());
 
     for (std::size_t r = 0; r < keyCol->size(); r++) {
-        hashTable_[keyCol->at(r)].push_back(r);
+        auto const& key = keyCol->at(r);
+        if (isNull(key))
+            continue;
+        hashTable_[key].push_back(r);
     }
 
     return Status();
@@ -68,12 +72,12 @@ Status HashJoinOperator::buildSchema()
 
     for (std::size_t c = 0; c < buildSchema.size(); c++) {
         auto const& colDef = buildSchema.column(c);
-        PQE_RETURN_IF_ERROR(schema_.addColumn(ColumnDef { .name = build_.table + "." + colDef.name, .type = colDef.type }));
+        PQE_RETURN_IF_ERROR(schema_.addColumn(ColumnDef { .name = build_.table + "." + colDef.name, .type = colDef.type, .nullable = colDef.nullable }));
     }
 
     for (std::size_t c = 0; c < probeSchema.size(); c++) {
         auto const& colDef = probeSchema.column(c);
-        PQE_RETURN_IF_ERROR(schema_.addColumn(ColumnDef { .name = probe_.table + "." + colDef.name, .type = colDef.type }));
+        PQE_RETURN_IF_ERROR(schema_.addColumn(ColumnDef { .name = probe_.table + "." + colDef.name, .type = colDef.type, .nullable = colDef.nullable }));
     }
 
     return Status();
@@ -153,7 +157,10 @@ Result<std::optional<Batch>> HashJoinOperator::next()
 
         for (std::size_t r = 0; r < probeKeyCol->size(); r++) {
 
-            auto const match = hashTable_.find(probeKeyCol->at(r));
+            auto const& probeKey = probeKeyCol->at(r);
+            if (isNull(probeKey))
+                continue;
+            auto const match = hashTable_.find(probeKey);
             if (match == hashTable_.end())
                 continue;
             Row probeRow = probeTable.row(r);

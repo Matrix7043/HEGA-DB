@@ -9,7 +9,8 @@ enum class DataType {
     Integer,
     Float,
     String,
-    Boolean
+    Boolean,
+    Null,
 };
 
 inline std::string toString(DataType type)
@@ -23,6 +24,8 @@ inline std::string toString(DataType type)
         return "String";
     case DataType::Boolean:
         return "Boolean";
+    case DataType::Null:
+        return "NULL";
     }
     return "Unknown";
 }
