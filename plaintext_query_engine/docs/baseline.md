@@ -90,3 +90,64 @@ The engine's allowed dependencies were checked in the same graph:
 
 - [x] Warnings-as-errors check (guide step 1, section 7): a deliberate unused variable in `version.cpp`
       broke the build, and `-w` was absent from the compile command. Date: 2026-12-06
+
+---
+
+# Baseline 2 — after rebasing onto main (step 8)
+
+Recorded right after `feature/plaintext-query-engine/engine` was rebased onto
+`main`. This is the reference for step 10: a test that fails here failed
+**before** the engine was wired into anything.
+
+| | |
+| --- | --- |
+| Recorded on | 2026-12-21 |
+| Commit | `bb81a92` (`engine` after the rebase: `main` plus the engine's 47 commits) |
+| Options | `HEGADB_BUILD_CATALOG` / `CLIENT` / `SERVER` / `PLAINTEXT_QUERY_ENGINE` / `TESTS` all `ON` |
+| `CMAKE_BUILD_TYPE` | *(empty)* |
+| Toolchain | Same as above (GCC 16.2.1, CMake 4.4.3) |
+| Build | Succeeded, 0 warnings in the log (most of the project still compiles with `-w`) |
+
+## ctest results
+
+**390 tests: 388 passed, 2 failed.** Total time ≈ 19 min (1131 s).
+
+The count is much higher than baseline 1's 113, because `main` now registers
+each GoogleTest `TEST` as its own CTest entry, and the engine adds its own.
+
+| Part | Tests | Result |
+| --- | --- | --- |
+| Plaintext query engine (`pqe_tests`, no CTest label) | 247 | all passed |
+| Everything else (labelled) | 143 | 141 passed, 2 failed |
+
+Tests per CTest label (a test can carry more than one label, so these add up
+to more than 143):
+
+| Label | Tests | Sub-labels |
+| --- | --- | --- |
+| `catalog` | 5 | |
+| `client` | 52 | `ast` 6, `parser` 2, `preparation` 2, `protocol` 38, `semantic` 4 |
+| `crypto` | 8 | |
+| `grpc` | 5 | |
+| `integration` | 6 | |
+| `protocol` | 1 | |
+| `server` | 81 | `api` 18, `evaluator` 12, `execution` 34, `planner` 11, `storage` 6 |
+
+### Failing tests
+
+The rebase changes no file under `client/`, `server/`, `tests/client/` or
+`tests/server/`, so both come from `main`. **Not related to the plaintext
+engine.** Left as they are for now.
+
+- **`InsertEncoderTest.StatementCarriesNoPlaintext`** (`client.protocol`)
+  - Throws `BFVEncryption: Integer value 123456789 is out of permitted range [-128, 127]`.
+  - The test inserts an integer the BFV parameters can't encode. It arrived with main's INSERT work.
+- **`JoinQueryTest.JoinWhereOnRightColumn`** (`server.execution`, `tests/server/join_query_tests.cpp:543–545`)
+  - Wrong values from an encrypted join with a WHERE on the right table (`3422`, `15192`, …).
+  - Same kind of garbage as baseline 1's `JoinWhereEliminatesAllJoinMatches`, which passed this time. The
+    encrypted join tests look flaky rather than consistently broken.
+
+### Running only the engine's tests
+
+`ctest --test-dir build -LE '.'` runs the tests without a label, which today
+are exactly the engine's (seconds, not minutes).
