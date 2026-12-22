@@ -29,6 +29,8 @@ public:
 
     using DropTableHandler = std::function<transport::CatalogVersion(std::string const& table_name)>;
 
+    using SubscribeHandler = std::function<void(std::function<bool(transport::CatalogEvent const&)> emit,std::function<bool()> is_cancelled)>;
+
     void setGetCatalogVersionHandler(
         GetCatalogVersionHandler handler);
 
@@ -43,6 +45,9 @@ public:
 
     void setDropTableHandler(
         DropTableHandler handler);
+
+    void setSubscribeHandler(
+        SubscribeHandler handler);
 
     ::grpc::Status GetCatalogVersion(
         ::grpc::ServerContext* context,
@@ -69,12 +74,18 @@ public:
         protocol::catalog::DropTableRequest const* request,
         protocol::catalog::DropTableResponse* response) override;
 
+    ::grpc::Status Subscribe(
+        ::grpc::ServerContext* context,
+        protocol::catalog::SubscribeRequest const* request,
+        ::grpc::ServerWriter<protocol::catalog::CatalogEvent>* writer) override;
+
 private:
     GetCatalogVersionHandler get_catalog_version_handler_;
     GetTableHandler get_table_handler_;
     GetCatalogHandler get_catalog_handler_;
     CreateTableHandler create_table_handler_;
     DropTableHandler drop_table_handler_;
+    SubscribeHandler subscribe_handler_;
 };
 
 } // namespace hegadb::transport::grpc

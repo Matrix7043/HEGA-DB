@@ -6,6 +6,7 @@
 #include <grpcpp/support/status.h>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 
 namespace hegadb::transport::grpc {
 
@@ -59,12 +60,40 @@ void fromProtoTable(
     }
 }
 
+void toProtoEvent(
+    transport::CatalogEvent const& source,
+    protocol::catalog::CatalogEvent* destination)
+{
+    destination->set_version(source.version);
+
+    if (auto const* snap = std::get_if<transport::CatalogSnapshotEvent>(&source.payload)) 
+    {
+        auto* out = destination->mutable_snapshot();
+        for (auto const& table : snap->tables) {
+            toProtoTable(table, out->add_tables());
+        }
+    
+    } else if (auto const* created = std::get_if<transport::TableCreatedEvent>(&source.payload)) 
+    {
+        toProtoTable(
+            created->table,
+            destination->mutable_table_created()->mutable_table());
+    } else if (auto const* dropped = std::get_if<transport::TableDroppedEvent>(&source.payload)) {
+        destination->mutable_table_dropped()->set_table_name(dropped->table_name);
+    }
+}
+
 } // namespace
 
 void CatalogServiceImpl::setGetCatalogVersionHandler(
     GetCatalogVersionHandler handler)
 {
     get_catalog_version_handler_ = std::move(handler);
+}
+
+void CatalogServiceImpl::setSubscribeHandler(SubscribeHandler handler)
+{
+    subscribe_handler_ = std::move(handler);
 }
 
 void CatalogServiceImpl::setGetTableHandler(
@@ -224,6 +253,32 @@ void CatalogServiceImpl::setDropTableHandler(
         };
     }
 
+    return ::grpc::Status::OK;
+}
+
+::grpc::Status CatalogServiceImpl::Subscribe(
+    ::grpc::ServerContext* context,
+    protocol::catalog::SubscribeRequest const*,
+    ::grpc::ServerWriter<protocol::catalog::CatalogEvent>* writer)
+{
+    if (!subscribe_handler_) {
+        return {
+            ::grpc::StatusCode::UNIMPLEMENTED,
+            "Subscribe handler is not configured"
+        };
+    }
+
+    auto emit = [writer](transport::CatalogEvent const& event) -> bool {
+        protocol::catalog::CatalogEvent proto_event;
+        toProtoEvent(event, &proto_event);
+        return writer->Write(proto_event);
+    };
+
+    auto is_cancelled = [context]() -> bool {
+        return context->IsCancelled();
+    };
+
+    subscribe_handler_(emit, is_cancelled);
     return ::grpc::Status::OK;
 }
 

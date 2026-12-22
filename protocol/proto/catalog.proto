@@ -52,7 +52,7 @@ message DropTableResponse {
   uint64 version = 1;
 }
 
-message SuscribeRequest{}
+message SubscribeRequest{}
 
 message CatalogSnapshotPayload{
   repeated TableSchema tables = 1;
