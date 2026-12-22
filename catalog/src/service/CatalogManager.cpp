@@ -69,4 +69,9 @@ SchemaVersion CatalogManager::dropTable(std::string const& name)
 
 CatalogSnapshot const& CatalogManager::snapshot() const { return *snapshot_; }
 
+std::shared_ptr<CatalogSnapshot const> CatalogManager::snapshotPtr() const
+{
+    return snapshot_;
+}
+
 }

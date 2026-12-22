@@ -52,14 +52,14 @@ message DropTableResponse {
   uint64 version = 1;
 }
 
-message SuscriberRequest{}
+message SuscribeRequest{}
 
 message CatalogSnapshotPayload{
   repeated TableSchema tables = 1;
 }
 
 message TableCreatedPayload{
-  TableScehema table = 1;
+  TableSchema table = 1;
 }
 
 message TableDroppedPayload{
@@ -67,10 +67,10 @@ message TableDroppedPayload{
 }
 
 message CatalogEvent{
-  uint 64 version =1;
+  uint64 version =1;
   oneof payload{
     CatalogSnapshotPayload snapshot =2;
-    TableCraetedPayload table_created = 3;
+    TableCreatedPayload table_created = 3;
     TableDroppedPayload table_dropped =4;
   }
 }

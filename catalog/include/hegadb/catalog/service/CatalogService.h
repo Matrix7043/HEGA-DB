@@ -5,6 +5,7 @@
 #include "hegadb/catalog/TableSchema.h"
 #include "hegadb/catalog/CatalogPersistence.h"
 #include "hegadb/catalog/service/CatalogManager.h"
+#include "hegadb/catalog/service/CatalogEventHub.h"
 
 #include <filesystem>
 #include <memory>
@@ -29,14 +30,18 @@ public:
 
     SchemaVersion createTable(TableSchema table);
 
+    CatalogEventHub& eventHub();
+
     SchemaVersion dropTable(std::string const& table_name);
 
 private:
     void saveIfPersistent();
 
     std::unique_ptr<CatalogPersistence> persistence_;
-    
+
     CatalogManager catalog_;
+    
+    CatalogEventHub hub_;
     
     std::mutex write_mutex_;
 };

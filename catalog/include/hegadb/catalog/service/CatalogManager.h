@@ -25,6 +25,8 @@ public:
 
     CatalogSnapshot const& snapshot() const;
 
+    std::shared_ptr<CatalogSnapshot const> snapshotPtr() const;
+
 private:
     std::shared_ptr<CatalogSnapshot const> snapshot_;
 };

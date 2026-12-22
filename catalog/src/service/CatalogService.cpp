@@ -4,6 +4,7 @@
 #include <absl/strings/internal/str_format/extension.h>
 #include <hegadb/catalog/service/CatalogService.h>
 
+
 namespace hegadb::catalog::service {
 
 namespace {
@@ -74,13 +75,13 @@ std::shared_ptr<CatalogSnapshot const> loadOrSeed(CatalogPersistence& persistenc
 }
 
 CatalogService::CatalogService()
-    : catalog_(createInitialCatalog())
+    : catalog_(createInitialCatalog()), hub_(catalog_.snapshotPtr())
 {
 }
 
 CatalogService::CatalogService(std::filesystem::path db_path)
     : persistence_(std::make_unique<CatalogPersistence>(std::move(db_path)))
-    , catalog_(loadOrSeed(*persistence_))
+    , catalog_(loadOrSeed(*persistence_)), hub_(catalog_.snapshotPtr())
 {
 }
 
@@ -101,11 +102,15 @@ TableSchema const* CatalogService::getTable(std::string const& table_name) const
 
 CatalogManager const& CatalogService::catalog() const { return catalog_; }
 
+CatalogEventHub& CatalogService::eventHub() { return hub_; }
+
 SchemaVersion CatalogService::createTable(TableSchema table)
 {
     std::lock_guard<std::mutex> lock(write_mutex_);
-    auto version = catalog_.createTable(std::move(table));
+    TableSchema table_copy = table;
+    SchemaVersion version = catalog_.createTable(std::move(table));
     saveIfPersistent();
+    hub_.publishTableCreated(std::move(table_copy), catalog_.snapshotPtr());
     return version;
 }
 
@@ -114,6 +119,7 @@ SchemaVersion CatalogService::dropTable(std::string const& table_name)
     std::lock_guard<std::mutex> lock(write_mutex_);
     auto version = catalog_.dropTable(table_name);
     saveIfPersistent();
+    hub_.publishTableDropped(table_name, catalog_.snapshotPtr());
     return version;
 }
 
