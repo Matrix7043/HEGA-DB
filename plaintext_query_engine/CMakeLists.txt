@@ -18,6 +18,9 @@ add_library(hegadb_plaintext_query_engine
   src/ProjectionOperator.cpp
   src/HashJoinOperator.cpp
   src/Execute.cpp
+  src/PlanValidator.cpp
+  src/PlanBuilder.cpp
+  src/Engine.cpp
 )
 
 # hegadb_warnings (top-level CMakeLists.txt) gives -Wall -Wextra -Wpedantic.

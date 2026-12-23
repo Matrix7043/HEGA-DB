@@ -33,6 +33,7 @@ add_executable(pqe_tests
     hash_join_test.cpp
     plan_cleanup_test.cpp
     null_test.cpp
+    plan_test.cpp
 )
 
 target_link_libraries(pqe_tests

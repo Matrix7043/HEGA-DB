@@ -2,9 +2,23 @@
 #include <hegadb/plaintext_query_engine/Expr.h>
 
 #include <memory>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace hegadb::plaintext {
+
+namespace {
+
+template<typename T>
+inline constexpr bool alwaysFalse = false;
+
+std::unique_ptr<Expr> cloneChild(std::unique_ptr<Expr> const& ptr)
+{
+    return ptr ? std::make_unique<Expr>(clone(*ptr)) : nullptr;
+}
+
+}
 
 Expr col(std::string name)
 {
@@ -128,6 +142,28 @@ bool isComparable(ComparisonOp op, DataType type1, DataType type2)
         return false;
     }
     return true;
+}
+
+Expr clone(Expr const& expr)
+{
+    using Node = decltype(expr.node);
+    return Expr {
+        .node = std::visit([](auto const& node) -> Node {
+            using T = std::decay_t<decltype(node)>;
+            if constexpr (std::is_same_v<T, ColumnRef>) {
+                return node;
+            } else if constexpr (std::is_same_v<T, Literal>) {
+                return node;
+            } else if constexpr (std::is_same_v<T, Comparison> || std::is_same_v<T, Logical>) {
+                return T { node.op, cloneChild(node.left), cloneChild(node.right) };
+            } else if constexpr (std::is_same_v<T, Not>) {
+                return Not { cloneChild(node.child) };
+            } else {
+                static_assert(alwaysFalse<T>, "typeError: unknown expr type in clone");
+            }
+        },
+            expr.node)
+    };
 }
 
 }

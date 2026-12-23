@@ -71,6 +71,7 @@ Expr cmp(ComparisonOp op, Expr left, Expr right);
 Expr andExpr(Expr left, Expr right);
 Expr orExpr(Expr left, Expr right);
 Expr notExpr(Expr child);
+Expr clone(Expr const& expr);
 
 }
 
