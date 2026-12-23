@@ -4,10 +4,11 @@
 #include <hegadb/plaintext_query_engine/StatusMacros.h>
 
 #include <format>
+#include <iterator>
 #include <map>
-#include <sstream>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace hegadb::plaintext {
 
@@ -53,13 +54,13 @@ Status verifyTableContents(Plan const& plan, bool joinBool = false)
 
 Result<DataType> checkJoinKeysAndTables(std::map<std::string, Table> const& tables, std::string const& table, std::string const& col)
 {
-    if (tables.find(table) == tables.end())
-        return Status::notFound("plan: join table '" + table + "' not found");
-    auto idx = tables.find(table)->second.schema().indexOf(col);
+    // verifyTableContents has already made sure the table exists.
+    auto const& schema = tables.at(table).schema();
+    auto idx = schema.indexOf(col);
     if (!idx.has_value())
         return Status::notFound("plan: join key '" + col + "' not found");
 
-    return tables.find(table)->second.schema().column(idx.value()).type;
+    return schema.column(idx.value()).type;
 }
 
 Status verifyJoinConditions(Plan const& plan)
@@ -97,7 +98,7 @@ Status verifyPredicatesAndMasksInd(Plan const& plan)
         if (plan.tables.find(table) == plan.tables.end())
             return Status::notFound("plan: table '" + table + "' not found for expr");
         if (plan.masks.find(table) != plan.masks.end())
-            return Status::invalidArgument("table'" + table + "'has both predicate and mask");
+            return Status::invalidArgument("plan: table '" + table + "' has both predicate and mask");
 
         // creating a dummy table to check further rules using evaluate
         Table temp(table, plan.tables.find(table)->second.schema());
@@ -108,16 +109,13 @@ Status verifyPredicatesAndMasksInd(Plan const& plan)
     return Status();
 }
 
+// Splits at the first dot only: the rest is the column name as written.
 std::vector<std::string> splitByDot(std::string const& input)
 {
-    std::vector<std::string> parts;
-    std::stringstream ss(input);
-    std::string token;
-
-    while (std::getline(ss, token, '.')) {
-        parts.push_back(token);
-    }
-    return parts;
+    auto const dot = input.find('.');
+    if (dot == std::string::npos)
+        return { input };
+    return { input.substr(0, dot), input.substr(dot + 1) };
 }
 
 Status verifyProjections(Plan const& plan, bool joinBool = false)
@@ -192,14 +190,13 @@ Status validate(Plan const& plan)
 
     if (plan.join.has_value()) {
         PQE_RETURN_IF_ERROR(verifyJoinConditions(plan));
-        PQE_RETURN_IF_ERROR(verifyProjections(plan, true));
     } else {
         PQE_RETURN_IF_ERROR(verifyTableContents(plan));
-        PQE_RETURN_IF_ERROR(verifyProjections(plan));
     }
 
     PQE_RETURN_IF_ERROR(verifyMasks(plan));
     PQE_RETURN_IF_ERROR(verifyPredicatesAndMasksInd(plan));
+    PQE_RETURN_IF_ERROR(verifyProjections(plan, plan.join.has_value()));
 
     return Status();
 }
