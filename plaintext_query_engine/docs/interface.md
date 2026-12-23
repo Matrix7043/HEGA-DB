@@ -200,16 +200,16 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 
 ### Status codes
 
-| Code | Meaning | Returned by (so far) | gRPC code (step 10) |
+| Code | Meaning | Returned by (so far) | On the wire ([`EngineStatusCode`](#statuses-on-the-wire)) |
 | --- | --- | --- | --- |
-| `Ok` | Success | every fallible function | `OK` |
-| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child, an empty join qualifier. `validate(Plan)`: see [its rules](#validate). `executeStreaming`: an empty sink | `INVALID_ARGUMENT` |
-| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. `validate(Plan)`: an unknown table or column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NOT_FOUND` |
-| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open` and `validate(Plan)`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `ALREADY_EXISTS` |
-| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), a value of the wrong type for a column, or NULL in a NOT NULL column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` and `validate(Plan)` (key types differ, or a Float key) | **none**. gRPC has no such code, so step 10 must choose (`INVALID_ARGUMENT` or `FAILED_PRECONDITION`) |
-| `ResourceExhausted` | A size or memory limit would be exceeded | *not yet*, no step uses it | `RESOURCE_EXHAUSTED` |
-| `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DEADLINE_EXCEEDED` |
-| `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `INTERNAL` |
+| `Ok` | Success | every fallible function | `Ok` |
+| `InvalidArgument` | An argument is malformed on its own, whatever the engine's state | `Schema::addColumn`: empty column name. `Table::appendRow`: wrong arity. `evaluate`: malformed expression tree. Operators: batch size 0, a mask too short for the rows, an empty projection list, `*` mixed with names, a missing child, an empty join qualifier. `validate(Plan)`: see [its rules](#validate). `executeStreaming`: an empty sink | `InvalidArgument` |
+| `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. `validate(Plan)`: an unknown table or column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NotFound` |
+| `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open` and `validate(Plan)`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `AlreadyExists` |
+| `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), a value of the wrong type for a column, or NULL in a NOT NULL column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` and `validate(Plan)` (key types differ, or a Float key) | `TypeMismatch` |
+| `ResourceExhausted` | A size or memory limit would be exceeded | The engine service (`toPlan`): more input rows than `maxInputRows` | `ResourceExhausted` |
+| `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DeadlineExceeded` |
+| `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `Internal` |
 
 ### Messages
 
@@ -819,7 +819,7 @@ with schema `root.outputSchema()`.
 ## Plans and the engine facade
 
 *(Step 9.)* A `Plan` is everything the engine needs for one query, in engine
-types only: no protobuf, no gRPC, no catalog. The engine service (step 10)
+types only: no protobuf, no gRPC, no catalog. The [engine service](#the-engine-as-a-service)
 fills it from an `EngineRequest`; tests build it in code. The facade
 (`Engine.h`) is the library's one public entry point: give it a plan, get
 rows back.
@@ -967,3 +967,269 @@ In every case the tree is **closed exactly once** before returning, as in
 Both functions give **the same rows in the same order**: concatenating the
 streamed batches gives `execute(plan)`'s table.
 
+## The engine as a service
+
+*(Step 10.)* The engine runs as its own process behind the project's
+transport layer. A client sends one `EngineRequest` and receives a stream of
+`EngineResultBatch`es.
+
+```
+client code                                                    service process
+───────────                                                    ───────────────
+EngineRequest ─▶ EngineClientTransport ══ gRPC ══▶ EngineServerTransport ─▶ handler
+                                                                              │ toPlan
+                                                                              ▼
+callback ◀─ EngineResultBatch ◀═══════ stream ═══════ writer ◀─ toBatch ◀─ executeStreaming
+```
+
+Three layers, and what each one may know:
+
+| Layer | Target | Knows protobuf/gRPC | Knows the engine core |
+| --- | --- | --- | --- |
+| Engine core | `hegadb_plaintext_query_engine` | no | — |
+| Transport | `hegadb_engine_transport_types` (INTERFACE), `hegadb_engine_server_transport`, `hegadb_engine_client_transport` | only in `src/grpc/` and `include/.../grpc/` | no |
+| Service | `hegadb_plaintext_query_engine_service` (library), `plaintext_query_engine_microservice` (executable) | no | yes |
+
+The core links nothing from transport. No public header outside
+`transport/grpc/` includes a protobuf or gRPC header.
+
+### Transport types
+
+`hegadb/transport/types/EngineTypes.h`, namespace `hegadb::transport`. Plain
+structs, standard library only.
+
+```cpp
+enum class EngineDataType { Unspecified, Integer, Float, String, Boolean };
+
+struct EngineColumn {
+    std::string name;
+    EngineDataType type { EngineDataType::Unspecified };
+    bool nullable { true };
+};
+
+struct EngineValue {
+    bool valid { false };          // false: NULL, and data is ignored
+    std::variant<std::monostate, std::int64_t, double, std::string, bool> data;
+};
+
+using EngineRow = std::vector<EngineValue>;
+
+struct EngineTable {
+    std::string name;
+    std::vector<EngineColumn> columns;
+    std::vector<EngineRow> rows;
+};
+
+struct EngineMask {
+    std::string table;
+    std::vector<std::uint8_t> flags;   // one per row, non-zero keeps the row
+};
+
+struct EngineJoin {
+    std::string leftTable;
+    std::string leftColumn;
+    std::string rightTable;
+    std::string rightColumn;
+};
+
+struct EngineRequest {
+    std::string requestId;
+    std::vector<EngineTable> tables;
+    std::vector<EngineMask> masks;
+    std::optional<EngineJoin> join;
+    std::vector<std::string> projection;   // empty means *
+};
+
+enum class EngineStatusCode {
+    Ok, InvalidArgument, NotFound, AlreadyExists, TypeMismatch,
+    ResourceExhausted, DeadlineExceeded, Internal,
+    Cancelled                              // client side only
+};
+
+struct EngineStatus {
+    EngineStatusCode code { EngineStatusCode::Ok };
+    std::string message;
+    bool ok() const noexcept { return code == EngineStatusCode::Ok; }
+};
+
+struct EngineResultBatch {
+    std::string requestId;
+    std::vector<EngineColumn> columns;
+    std::vector<EngineRow> rows;
+    bool lastBatch { false };
+    EngineStatus status;
+};
+```
+
+String **values** are bytes, as in [Types](#cell-values): text that isn't valid
+UTF-8 arrives unchanged. Names (tables, columns) are UTF-8.
+
+A request carries no predicates: those are for plaintext reference tests
+(see [Plan](#plan)). Rows per batch is the service's setting, not the client's.
+
+### The stream
+
+A **complete** stream is zero or more data batches, then exactly one closing
+batch:
+
+| Message | `columns` | `rows` | `lastBatch` | `status` |
+| --- | --- | --- | --- | --- |
+| Data batch | output columns | at least one | `false` | `Ok` |
+| Closing batch, success | output columns, **also when no row matched** | none | `true` | `Ok` |
+| Closing batch, failure | none | none | `true` | the error |
+
+Every message carries the request's `requestId`. Batches arrive in order.
+After a failure, data batches that already arrived are not a result.
+
+### Statuses on the wire
+
+There are two kinds of failure, and they travel differently:
+
+| What failed | Example | gRPC status | The client sees |
+| --- | --- | --- | --- |
+| **The query** | unknown column, wrong mask length | `OK` | `executeStream` returns the closing batch's `EngineStatus` |
+| **The call** | server unreachable, handler threw | not `OK` | `executeStream` throws `std::runtime_error` |
+
+So `TypeMismatch`, which gRPC has no code for, arrives as itself. Each engine
+`StatusCode` maps to the `EngineStatusCode` of the same name.
+
+### Transport interfaces
+
+Namespace `hegadb::transport`, headers in `hegadb/transport/`.
+
+```cpp
+// EngineServerTransport.h
+using EngineBatchWriter = std::function<bool(EngineResultBatch const&)>;
+
+class EngineServerTransport {
+public:
+    using RequestHandler = std::function<void(EngineRequest const&, EngineBatchWriter)>;
+
+    virtual ~EngineServerTransport() = default;
+    virtual void setRequestHandler(RequestHandler handler) = 0;
+    virtual void start() = 0;
+    virtual void wait() = 0;
+    virtual void shutdown() = 0;
+    virtual std::string address() const = 0;
+};
+
+// EngineClientTransport.h
+class EngineClientTransport {
+public:
+    using BatchCallback = std::function<bool(EngineResultBatch const&)>;
+
+    virtual ~EngineClientTransport() = default;
+    virtual EngineStatus executeStream(EngineRequest const& request, BatchCallback callback) = 0;
+};
+
+// EngineServerTransportFactory.h / EngineClientTransportFactory.h
+static std::unique_ptr<EngineServerTransport> createGrpc(std::string const& addr);
+static std::unique_ptr<EngineClientTransport> createGrpc(std::string const& addr);
+```
+
+**Server**
+
+- `setRequestHandler` is called before `start`. The handler runs on several
+  threads at once, one per running call, so it must be thread-safe.
+- `start()` returns once the server is listening. It throws
+  `std::runtime_error` if it can't listen, including when another server
+  already has the port.
+- `address()` is the address given; after `start()`, port `0` is replaced by
+  the port really in use.
+- `wait()` blocks until `shutdown()` is called, from any other thread.
+- `shutdown()` may be called twice, or before `start()`. The destructor
+  shuts down too.
+- The writer returns `false` when the client has gone. The handler should
+  then stop.
+- Without a handler, the call fails with `FAILED_PRECONDITION`.
+- If the handler throws, the call fails with `INTERNAL` and the fixed text
+  `internal error`. The exception's own text is not sent: it may contain
+  cell values. The server keeps running.
+
+**Client**
+
+- The callback receives every message in order, including the closing batch.
+- The return value is the closing batch's status.
+- A callback that returns `false` cancels the call: it isn't called again,
+  and `executeStream` returns `Cancelled`. It doesn't throw.
+- A stream that ends without a closing batch was cut short: it throws, even
+  if gRPC says `OK`.
+- Creating a client doesn't connect. The first call does.
+
+Messages of up to 64 MiB are accepted in both directions, as in the query
+transport. The connection is **not encrypted**.
+
+### Mapping requests to plans
+
+Namespace `hegadb::plaintext::service`, headers in
+`hegadb/plaintext_query_engine/service/`.
+
+```cpp
+// RequestMapper.h
+Result<Plan> toPlan(transport::EngineRequest const& request, Limits const& limits);
+transport::EngineResultBatch toBatch(Table const& table, std::string const& requestId);
+transport::EngineStatus toEngineStatus(Status const& status);
+
+// EngineService.h
+transport::EngineServerTransport::RequestHandler makeRequestHandler(Limits const& limits);
+```
+
+`toPlan` checks only what a `Plan` can't express, and leaves the rest to
+[`validate`](#validate):
+
+| Problem | Code |
+| --- | --- |
+| More than `maxInputRows` rows over all tables (checked first) | `ResourceExhausted` |
+| Two tables, or two masks, for the same table name | `AlreadyExists`, naming it |
+| A column of type `Unspecified` | `InvalidArgument`, naming it |
+| A value with `valid` true and no data | `InvalidArgument` |
+| Anything `Schema::addColumn` or `Table::appendRow` rejects | their code |
+
+`plan.batchSize` is `limits.batchSize`. A value with `valid` false becomes
+NULL, whatever its data.
+
+`toBatch` gives a data batch: the table's columns (name, type, nullable) and
+all its rows, `lastBatch` false, status `Ok`. NULL becomes `valid` false with
+no data.
+
+The handler answers every request with a complete stream, including a
+rejected one. It stops as soon as the writer returns `false`.
+
+### Configuration
+
+```cpp
+// Config.h
+struct Limits {
+    std::size_t batchSize { kDefaultBatchSize };
+    std::size_t maxInputRows { 1'000'000 };
+};
+
+struct Config {
+    std::string listenAddress { "127.0.0.1:50053" };
+    std::string logLevel { "info" };
+    Limits limits;
+};
+
+using Environment = std::function<std::optional<std::string>(std::string const& name)>;
+
+Result<Config> loadConfig(std::vector<std::string> const& args, Environment const& env);
+```
+
+| Setting | Flag | Environment variable | Default |
+| --- | --- | --- | --- |
+| Listen address | `--listen` | `HEGADB_ENGINE_LISTEN` | `127.0.0.1:50053` |
+| Log level | `--log-level` | `HEGADB_ENGINE_LOG_LEVEL` | `info` |
+| Rows per batch | `--batch-size` | `HEGADB_ENGINE_BATCH_SIZE` | `1024` |
+| Input rows per request | `--max-input-rows` | `HEGADB_ENGINE_MAX_INPUT_ROWS` | `1000000` |
+
+- A flag beats the environment, which beats the default. A flag's value is
+  the next argument (`--listen 127.0.0.1:6000`).
+- `args` doesn't include the program name.
+- `InvalidArgument`, naming the flag or variable: an unknown flag, a flag
+  without a value, an empty address, a level that isn't `trace`, `debug`,
+  `info`, `warn`, `error`, `critical` or `off`, or a number that isn't a whole
+  decimal number of at least 1.
+- The default address accepts connections from **this machine only**: requests
+  hold decrypted rows, and the connection isn't encrypted.
+- Logs may hold request IDs, table names, row counts and statuses. Never cell
+  values.
