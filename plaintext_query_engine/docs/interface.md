@@ -901,6 +901,8 @@ returns the first problem it finds, in this order:
   that table (`employees.age`).
 - Without a join, the projection may use plain or qualified names; the
   output column has the table's own name (`employees.age` → `age`).
+- A qualified name splits at its **first** dot. The rest is the column name
+  exactly as written, so `age.` and `users.name.` are not found (rule 17).
 - Messages follow [Messages](#messages): names, never values.
 
 ### buildOperatorTree
