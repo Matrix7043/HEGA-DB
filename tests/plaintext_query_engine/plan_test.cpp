@@ -886,6 +886,22 @@ TEST(PlanValidateTest, QualifiedProjectionWithoutAJoinIsAccepted)
     EXPECT_EQ(columnNames(runOk(plan)), (std::vector<std::string> { "age", "id" }));
 }
 
+TEST(PlanValidateTest, ProjectedNameWithATrailingDotIsNotFound)
+{
+    // "age." is not "age": validate must not accept a name that the
+    // projection can't find afterwards.
+    Plan plan = planOver(employeesTable());
+    plan.projection = { "age." };
+    EXPECT_EQ(validateStatus(plan).code(), StatusCode::NotFound);
+
+    plan.projection = { "employees.age." };
+    EXPECT_EQ(validateStatus(plan).code(), StatusCode::NotFound);
+
+    Plan join = usersJoinOrders();
+    join.projection = { "users.name." };
+    EXPECT_EQ(validateStatus(join).code(), StatusCode::NotFound);
+}
+
 TEST(PlanValidateTest, ExecuteReturnsTheValidatorsError)
 {
     Plan plan = planOver(employeesTable());
@@ -920,6 +936,23 @@ TEST(PlanBuilderTest, TreeRunsLikeExecute)
     ASSERT_TRUE(tree.ok()) << tree.status().message();
 
     expectSameTable(runTreeOk(*tree.value()), runOk(plan));
+}
+
+TEST(PlanBuilderTest, LeftIsTheBuildSideEvenWhenItIsLarger)
+{
+    // orders (6 rows) JOIN users (4 rows). Building from the smaller table
+    // would put users' columns first and change the row order.
+    Plan plan;
+    plan.tables.emplace("users", usersTable());
+    plan.tables.emplace("orders", ordersTable());
+    plan.join = JoinSpec { "orders", "user_id", "users", "id" };
+
+    Table const result = runOk(plan);
+    EXPECT_EQ(columnNames(result),
+        (std::vector<std::string> { "orders.id", "orders.user_id", "orders.amount",
+            "users.id", "users.name", "users.active" }));
+    // In the order of the probe side: alice, bob, carol.
+    EXPECT_EQ(idsOf(result, "orders.id"), ints({ 101, 102, 104, 103, 105 }));
 }
 
 TEST(PlanBuilderTest, InvalidPlanBuildsNothing)
