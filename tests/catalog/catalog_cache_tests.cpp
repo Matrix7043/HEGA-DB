@@ -6,9 +6,11 @@
 #include <cassert>
 #include <iostream>
 #include <optional>
+#include <functional>
+#include <stop_token>
 #include <string>
 
-namespace {
+namespace{
 
 using hegadb::catalog::CatalogCache;
 using hegadb::transport::CatalogClientTransport;
@@ -47,6 +49,10 @@ public:
         ++catalog_requests;
         return remote_catalog;
     }
+    
+    void subscribe(
+        std::function<bool(hegadb::transport::CatalogEvent const&)>,
+        std::stop_token) override{}
 };
 
 CatalogDescription makeCatalog(
@@ -161,7 +167,7 @@ void testSecondRefreshNotNeeded()
     std::cout << "[PASS] Second refresh not needed\n";
 }
 
-} // namespace
+}//namespace
 
 int main()
 {
@@ -169,6 +175,7 @@ int main()
     testNoRefreshWhenVersionMatches();
     testRefreshWhenVersionChanges();
     testSecondRefreshNotNeeded();
+    
 
     std::cout
         << "\nAll catalog cache tests passed.\n";

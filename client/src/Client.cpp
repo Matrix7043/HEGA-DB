@@ -54,8 +54,14 @@ int Client::run()
     auto catalog_transport = hegadb::transport::CatalogClientTransportFactory::createGrpc(config_.catalogServiceAddress());
 
     logging::debug("Creating catalog cache");
+
     auto catalog_cache = hegadb::catalog::CatalogCache(*catalog_transport);
     catalog_cache.initialize();
+    
+    catalog_cache.startSubscription([](std::string const& error) {
+    logging::warn("Catalog subscription: {}", error);
+    });
+
 
     hegadb::client::semantic::SemanticValidator validator(catalog_cache.catalog());
 

@@ -37,6 +37,32 @@ transport::CatalogTable toCatalogTable(
     return result;
 }
 
+    transport::CatalogEvent toCatalogEvent(
+    protocol::catalog::CatalogEvent const& event)
+{
+    transport::CatalogEvent result;
+    result.version = event.version();
+
+    if (event.has_snapshot()) {
+        transport::CatalogSnapshotEvent snap;
+        for (auto const& t : event.snapshot().tables()) {
+            snap.tables.push_back(toCatalogTable(t));
+        }
+        result.payload = std::move(snap);
+    } else if (event.has_table_created()) {
+        result.payload = transport::TableCreatedEvent {
+            .table = toCatalogTable(event.table_created().table())
+        };
+    } else if (event.has_table_dropped()) {
+        result.payload = transport::TableDroppedEvent {
+            .table_name = event.table_dropped().table_name()
+        };
+    }
+
+
+    return result;
+}
+
 } // namespace
 
 GrpcCatalogClient::GrpcCatalogClient(
@@ -130,6 +156,30 @@ GrpcCatalogClient::getCatalog()
     }
 
     return snapshotDescription;
+}
+
+void GrpcCatalogClient::subscribe(
+    std::function<bool(transport::CatalogEvent const&)> on_event, std::stop_token stop)
+{
+    protocol::catalog::SubscribeRequest request;
+    ::grpc::ClientContext context;
+
+    std::stop_callback cancel(stop, [&context] { context.TryCancel(); });
+
+    auto reader = stub_->Subscribe(&context, request);
+
+    protocol::catalog::CatalogEvent proto_event;
+    while (reader->Read(&proto_event)) {
+        if (!on_event(toCatalogEvent(proto_event))) {
+            context.TryCancel();
+            break;
+        }
+    }
+
+    auto status = reader->Finish();
+    if (!status.ok() && status.error_code() != ::grpc::StatusCode::CANCELLED) {
+        throw std::runtime_error("Subscribe RPC failed: " + status.error_message());
+    }
 }
 
 } // namespace hegadb::transport::grpc

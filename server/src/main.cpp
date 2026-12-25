@@ -1,8 +1,9 @@
 #include <hegadb/catalog/CatalogSnapshot.h>
 #include <hegadb/catalog/TableSchema.h>
 #include <hegadb/catalog/db-client/InMemoryCatalog.h>
-#include <hegadb/crypto/OpenFHEContext.h>
+#include <hegadb/catalog/db-client/CatalogCache.h>
 #include <hegadb/execution/CatalogLoader.h>
+#include <hegadb/crypto/OpenFHEContext.h>
 #include <hegadb/logging/Logger.h>
 #include <hegadb/logging/LoggingConfig.h>
 #include <hegadb/server/api/ExecuteQueryReceiver.h>
@@ -10,8 +11,10 @@
 #include <hegadb/server/storage/StorageManager.h>
 #include <hegadb/transport/ServerTransport.h>
 #include <hegadb/transport/ServerTransportFactory.h>
+#include <hegadb/transport/CatalogClientTransportFactory.h>
 #include <hegadb/transport/grpc/GrpcServer.h>
 
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <sys/stat.h>
@@ -51,6 +54,33 @@ int main(int argc, char** argv)
             1, std::move(tables));
         catalog = std::make_shared<hegadb::catalog::InMemoryCatalog>(snapshot);
     }
+
+    // ----------------------------------------------------------------
+    // Catalog service client — optional, used to subscribe to catalog
+    // updates from a remote catalog service.  If the address is not
+    // provided, the server will continue to use the manifest catalog
+    // loaded above.
+    // ----------------------------------------------------------------
+    std::string catalog_service_address= (argc > 3) ? argv[3]: std::getenv("HEGADB_CATALOG_ADDRESS") ? std::getenv("HEGADB_CATALOG_ADDRESS"): "";
+
+    std::unique_ptr<hegadb::transport::CatalogClientTransport> catalog_transport;
+    std::unique_ptr<hegadb::catalog::CatalogCache> catalog_cache;
+    if (!catalog_service_address.empty()) {
+        try {
+        catalog_transport = hegadb::transport::CatalogClientTransportFactory::createGrpc(catalog_service_address);
+        catalog_cache = std::make_unique<hegadb::catalog::CatalogCache>(*catalog_transport);
+        catalog_cache->initialize();
+
+        catalog = catalog_cache->sharedCatalog();   // replaces the manifest catalog
+        catalog_cache->startSubscription([](std::string const& error) {
+            hegadb::logging::warn("Catalog subscription: {}", error);
+        });
+    } catch (std::exception const& e) {
+        hegadb::logging::warn("Could not reach catalog service at '{}': {} — keeping manifest catalog",
+        catalog_service_address, e.what());
+        catalog_cache.reset();
+    }
+}
 
     // ----------------------------------------------------------------
     // Crypto context

@@ -2,8 +2,10 @@
 #define CATALOG_CLIENT_TRANSPORT_H
 
 #include <optional>
-
+#include <functional>
+#include <stop_token>
 #include "types/CatalogTypes.h"
+
 
 namespace hegadb::transport {
 
@@ -17,6 +19,9 @@ public:
     getTable(std::string const& table_name) = 0;
 
     virtual CatalogDescription getCatalog() = 0;
+
+    virtual void subscribe(
+    std::function<bool(CatalogEvent const&)> on_event, std::stop_token stop)=0;
 };
 
 }

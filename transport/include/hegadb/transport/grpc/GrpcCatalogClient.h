@@ -5,6 +5,7 @@
 #include "hegadb/transport/CatalogClientTransport.h"
 #include "hegadb/transport/types/CatalogTypes.h"
 #include <grpcpp/grpcpp.h>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -20,6 +21,9 @@ public:
         std::string const& table_name) override;
 
     transport::CatalogDescription getCatalog() override;
+
+    void subscribe(
+    std::function<bool(transport::CatalogEvent const&)> on_event, std::stop_token stop) override;
 
 private:
     std::unique_ptr<CatalogService::Stub> stub_;

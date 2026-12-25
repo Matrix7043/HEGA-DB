@@ -73,4 +73,13 @@ target_link_libraries(catalog_microservice
     hegadb_catalog_service
 )
 
+add_executable(subscribe_cli
+  src/service/subscribe_cli.cpp
+)
+
+target_link_libraries(subscribe_cli
+  PRIVATE
+    hegadb_grpc_stub
+)
+
 endif()
