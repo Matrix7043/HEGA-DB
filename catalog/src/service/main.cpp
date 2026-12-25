@@ -1,5 +1,7 @@
 #include "hegadb/catalog/CatalogAdapter.h"
 #include "hegadb/catalog/service/CatalogService.h"
+#include "hegadb/catalog/service/CatalogEventHub.h"
+#include "hegadb/catalog/SubscribeHandler.h"
 
 #include "hegadb/transport/CatalogServerTransport.h"
 #include "hegadb/transport/CatalogServerTransportFactory.h"
@@ -17,7 +19,8 @@
 int main()
 {
     try {
-        hegadb::catalog::service::CatalogService catalog_service("data/catalog.db");
+        auto hub = std::make_shared<hegadb::catalog::service::CatalogEventHub>();
+        hegadb::catalog::service::CatalogService catalog_service("data/catalog.db", hub);
 
         auto grpc_service = std::make_shared<
             hegadb::transport::grpc::CatalogServiceImpl>();
@@ -61,54 +64,7 @@ int main()
             });
 
         grpc_service->setSubscribeHandler(
-            [&catalog_service](std::function<bool(hegadb::transport::CatalogEvent const&)> emit, std::function<bool()> is_cancelled) {
-            auto& hub = catalog_service.eventHub();
-            auto initial = hegadb::catalog::CatalogAdapter::toTransport(
-            catalog_service.getCatalog());
-            hegadb::catalog::SchemaVersion sent = initial.version;
-
-            hegadb::transport::CatalogEvent first_event {
-                .version = sent,
-                .payload = hegadb::transport::CatalogSnapshotEvent {
-                .tables = std::move(initial.tables)
-                }
-            };
-
-            if (!emit(first_event)) {
-                return;
-            }
-
-            while (!is_cancelled() && !hub.isStopped()) {
-                auto next = hub.waitForNext(sent, std::chrono::milliseconds(500));
-                if (!next.has_value()) {
-                    continue;
-                }
-
-            hegadb::transport::CatalogEvent out;
-            out.version = next->version;
-
-            if (auto const* snap = std::get_if<hegadb::catalog::service::SnapshotEvent>(&next->payload)) {
-                auto desc = hegadb::catalog::CatalogAdapter::toTransport(*snap->snapshot);
-                out.payload = hegadb::transport::CatalogSnapshotEvent {
-                    .tables = std::move(desc.tables)
-                };
-            } else if (auto const* created = std::get_if<hegadb::catalog::service::TableCreatedEvent>(&next->payload)) {
-                out.payload = hegadb::transport::TableCreatedEvent {
-                    .table = hegadb::catalog::CatalogAdapter::toTransport(created->table)
-                };
-            } else if (auto const* dropped = std::get_if<hegadb::catalog::service::TableDroppedEvent>(&next->payload)) {
-                out.payload = hegadb::transport::TableDroppedEvent {
-                    .table_name = dropped->table_name
-                };
-            }
-
-            if (!emit(out)) {
-                break;
-            }
-            sent = out.version;
-                }
-        
-            });
+            hegadb::catalog::makeSubscribeHandler(*hub));
 
         auto server = hegadb::transport::CatalogServerTransportFactory::createGrpc(
         "0.0.0.0:50052",

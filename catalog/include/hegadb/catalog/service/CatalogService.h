@@ -5,7 +5,7 @@
 #include "hegadb/catalog/TableSchema.h"
 #include "hegadb/catalog/CatalogPersistence.h"
 #include "hegadb/catalog/service/CatalogManager.h"
-#include "hegadb/catalog/service/CatalogEventHub.h"
+#include "hegadb/catalog/EventPorts.h"
 
 #include <filesystem>
 #include <memory>
@@ -16,9 +16,12 @@ namespace hegadb::catalog::service {
 class CatalogService {
 
 public:
-    CatalogService();
+    // publisher is optional: without one, no events are emitted.
+    explicit CatalogService(std::shared_ptr<CatalogPublisher> publisher = nullptr);
 
-    explicit CatalogService(std::filesystem::path db_path);
+    explicit CatalogService(
+        std::filesystem::path db_path,
+        std::shared_ptr<CatalogPublisher> publisher = nullptr);
 
     SchemaVersion getCatalogVersion() const;
 
@@ -30,8 +33,6 @@ public:
 
     SchemaVersion createTable(TableSchema table);
 
-    CatalogEventHub& eventHub();
-
     SchemaVersion dropTable(std::string const& table_name);
 
 private:
@@ -41,7 +42,7 @@ private:
 
     CatalogManager catalog_;
     
-    CatalogEventHub hub_;
+    std::shared_ptr<CatalogPublisher> publisher_;
     
     std::mutex write_mutex_;
 };

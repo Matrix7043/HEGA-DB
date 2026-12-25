@@ -74,15 +74,19 @@ std::shared_ptr<CatalogSnapshot const> loadOrSeed(CatalogPersistence& persistenc
 
 }
 
-CatalogService::CatalogService()
-    : catalog_(createInitialCatalog()), hub_(catalog_.snapshotPtr())
+CatalogService::CatalogService(std::shared_ptr<CatalogPublisher> publisher)
+    : catalog_(createInitialCatalog()), publisher_(std::move(publisher))
 {
+    if (publisher_) publisher_->reset(catalog_.snapshotPtr());
 }
 
-CatalogService::CatalogService(std::filesystem::path db_path)
+CatalogService::CatalogService(
+    std::filesystem::path db_path,
+    std::shared_ptr<CatalogPublisher> publisher)
     : persistence_(std::make_unique<CatalogPersistence>(std::move(db_path)))
-    , catalog_(loadOrSeed(*persistence_)), hub_(catalog_.snapshotPtr())
+    , catalog_(loadOrSeed(*persistence_)), publisher_(std::move(publisher))
 {
+    if (publisher_) publisher_->reset(catalog_.snapshotPtr());
 }
 
 CatalogSnapshot const& CatalogService::getCatalog() const
@@ -102,15 +106,13 @@ TableSchema const* CatalogService::getTable(std::string const& table_name) const
 
 CatalogManager const& CatalogService::catalog() const { return catalog_; }
 
-CatalogEventHub& CatalogService::eventHub() { return hub_; }
-
 SchemaVersion CatalogService::createTable(TableSchema table)
 {
     std::lock_guard<std::mutex> lock(write_mutex_);
     TableSchema table_copy = table;
     SchemaVersion version = catalog_.createTable(std::move(table));
     saveIfPersistent();
-    hub_.publishTableCreated(std::move(table_copy), catalog_.snapshotPtr());
+    if (publisher_) publisher_->publish({ version, TableCreatedEvent { std::move(table_copy) } }, catalog_.snapshotPtr());
     return version;
 }
 
@@ -119,7 +121,7 @@ SchemaVersion CatalogService::dropTable(std::string const& table_name)
     std::lock_guard<std::mutex> lock(write_mutex_);
     auto version = catalog_.dropTable(table_name);
     saveIfPersistent();
-    hub_.publishTableDropped(table_name, catalog_.snapshotPtr());
+    if (publisher_) publisher_->publish({ version, TableDroppedEvent { table_name } }, catalog_.snapshotPtr());
     return version;
 }
 
