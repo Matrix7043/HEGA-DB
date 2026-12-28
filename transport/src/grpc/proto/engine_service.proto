@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package hegadb.transport.grpc;
+
+import "engine.proto";
+
+service PlaintextQueryEngine {
+  rpc Execute(hegadb.protocol.engine.EngineRequest)
+    returns (stream hegadb.protocol.engine.EngineResultBatch);
+}

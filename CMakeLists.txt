@@ -90,11 +90,15 @@ message(STATUS "HEGADB components: "
 add_subdirectory(operations)
 add_subdirectory(types)
 
-# logging (spdlog) and crypto (OpenFHE) are only used by the client and the
-# server. The catalog service needs neither, so a catalog-only build does not
-# require them to be installed.
-if(HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER)
+# logging (spdlog) is used by the client, the server and the plaintext query
+# engine's service; crypto (OpenFHE) by the client and the server only. The
+# catalog service needs neither, so a catalog-only build does not require them
+# to be installed.
+if(HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER OR HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
   add_subdirectory(logging)
+endif()
+
+if(HEGADB_BUILD_CLIENT OR HEGADB_BUILD_SERVER)
   add_subdirectory(crypto)
 endif()
 

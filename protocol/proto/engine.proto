@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package hegadb.protocol.engine;
+
+import "common.proto";
+import "query.proto";
+
+// ---------------------------------------------------------------------------
+// Tables
+// ---------------------------------------------------------------------------
+
+message EngineColumn {
+  string name = 1;
+  hegadb.protocol.DataType type = 2;
+  bool nullable = 3;
+}
+
+// One cell. When valid is false the cell is NULL and data is ignored.
+message EngineValue {
+  bool valid = 1;
+
+  oneof data {
+    int64 integer_value = 2;
+    double float_value = 3;
+
+    // bytes, not string: the engine's String may hold text that is not UTF-8,
+    // and protobuf refuses that in a string field.
+    bytes string_value = 4;
+
+    bool boolean_value = 5;
+  }
+}
+
+message EngineRow {
+  repeated EngineValue values = 1;
+}
+
+message EngineTable {
+  string name = 1;
+  repeated EngineColumn columns = 2;
+  repeated EngineRow rows = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Request
+// ---------------------------------------------------------------------------
+
+// A decrypted filter result: one byte per row of the table, non-zero keeps
+// the row.
+message EngineMask {
+  string table = 1;
+  bytes flags = 2;
+}
+
+// An inner equi-join: left_table.left_column = right_table.right_column.
+message EngineJoin {
+  string left_table = 1;
+  string left_column = 2;
+  string right_table = 3;
+  string right_column = 4;
+}
+
+message EngineRequest {
+  hegadb.protocol.RequestId request_id = 1;
+  repeated EngineTable tables = 2;
+  repeated EngineMask masks = 3;
+  EngineJoin join = 4;             // absent: no join
+  repeated string projection = 5;  // empty: every column
+}
+
+// ---------------------------------------------------------------------------
+// Result
+// ---------------------------------------------------------------------------
+
+enum EngineStatusCode {
+  ENGINE_STATUS_UNSPECIFIED = 0;
+  ENGINE_STATUS_OK = 1;
+  ENGINE_STATUS_INVALID_ARGUMENT = 2;
+  ENGINE_STATUS_NOT_FOUND = 3;
+  ENGINE_STATUS_ALREADY_EXISTS = 4;
+  ENGINE_STATUS_TYPE_MISMATCH = 5;
+  ENGINE_STATUS_RESOURCE_EXHAUSTED = 6;
+  ENGINE_STATUS_DEADLINE_EXCEEDED = 7;
+  ENGINE_STATUS_INTERNAL = 8;
+}
+
+message EngineStatus {
+  EngineStatusCode code = 1;
+  string message = 2;
+}
+
+// A stream is any number of data batches, then one closing batch with
+// last_batch set, no rows, and the status of the whole query.
+message EngineResultBatch {
+  hegadb.protocol.RequestId request_id = 1;
+  repeated EngineColumn columns = 2;
+  repeated EngineRow rows = 3;
+  bool last_batch = 4;
+  EngineStatus status = 5;
+}

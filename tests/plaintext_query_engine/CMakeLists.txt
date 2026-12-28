@@ -55,3 +55,35 @@ target_compile_options(pqe_tests
 # tests/CMakeLists.txt, so GTest::gtest_main and gtest_discover_tests are
 # available here.
 gtest_discover_tests(pqe_tests)
+
+# ============================================================
+# Service and transport tests (step 10)
+#
+# A second executable: these need gRPC and protobuf, and pqe_tests must keep
+# proving that the engine core builds without them.
+# ============================================================
+
+add_executable(pqe_service_tests
+    engine_transport_test.cpp
+    request_mapper_test.cpp
+    service_config_test.cpp
+    engine_service_test.cpp
+)
+
+target_link_libraries(pqe_service_tests
+    PRIVATE
+        hegadb_plaintext_query_engine_service
+        hegadb_engine_server_transport
+        hegadb_engine_client_transport
+        GTest::gtest_main
+        hegadb_warnings
+)
+
+target_compile_options(pqe_service_tests
+    PRIVATE
+        -Wconversion
+        -Werror
+)
+
+# A server that never shuts down would hang its test, so give each a limit.
+gtest_discover_tests(pqe_service_tests PROPERTIES TIMEOUT 60)

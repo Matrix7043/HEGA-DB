@@ -14,6 +14,7 @@ find_package(gRPC CONFIG REQUIRED)
 set(HEGADB_GRPC_PROTO_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/service.proto
     ${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/catalog_service.proto
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/engine_service.proto
 )
 
 protobuf_generate(
@@ -28,6 +29,7 @@ protobuf_generate(
 set(HEGADB_GRPC_GRPC_SRCS
     ${CMAKE_CURRENT_BINARY_DIR}/service.grpc.pb.cc
     ${CMAKE_CURRENT_BINARY_DIR}/catalog_service.grpc.pb.cc
+    ${CMAKE_CURRENT_BINARY_DIR}/engine_service.grpc.pb.cc
 )
 
 add_custom_command(
@@ -39,9 +41,11 @@ add_custom_command(
         "-I${CMAKE_SOURCE_DIR}/protocol/proto"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/service.proto"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/catalog_service.proto"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/engine_service.proto"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/service.proto"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/catalog_service.proto"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/engine_service.proto"
         gRPC::grpc_cpp_plugin
 )
 
@@ -201,6 +205,71 @@ if(HEGADB_BUILD_SERVER)
     PUBLIC
         hegadb_grpc_stub
     PRIVATE
+        hegadb_warnings
+)
+
+endif()
+
+# ============================================================
+# Engine Transport Types
+#
+# Plain structs and interfaces: no protobuf, no gRPC.
+# ============================================================
+
+add_library(hegadb_engine_transport_types INTERFACE)
+
+target_include_directories(hegadb_engine_transport_types
+    INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+# ============================================================
+# Engine gRPC Transport
+#
+# protobuf and gRPC are linked PRIVATE: they stay inside these libraries.
+# ============================================================
+
+if(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
+
+  # Wire messages <-> transport structs, shared by the server and the client.
+  add_library(hegadb_engine_proto_conversion
+    src/grpc/EngineProtoConversion.cpp
+)
+
+  target_link_libraries(hegadb_engine_proto_conversion
+    PUBLIC
+        hegadb_engine_transport_types
+        hegadb_grpc_stub
+    PRIVATE
+        hegadb_warnings
+)
+
+  # Used by the engine service.
+  add_library(hegadb_engine_server_transport
+    src/grpc/EngineServiceImpl.cpp
+    src/grpc/GrpcEngineServer.cpp
+    src/EngineServerTransportFactory.cpp
+)
+
+  target_link_libraries(hegadb_engine_server_transport
+    PUBLIC
+        hegadb_engine_transport_types
+    PRIVATE
+        hegadb_engine_proto_conversion
+        hegadb_warnings
+)
+
+  # Used by whoever sends queries to the engine service.
+  add_library(hegadb_engine_client_transport
+    src/grpc/GrpcEngineClient.cpp
+    src/EngineClientTransportFactory.cpp
+)
+
+  target_link_libraries(hegadb_engine_client_transport
+    PUBLIC
+        hegadb_engine_transport_types
+    PRIVATE
+        hegadb_engine_proto_conversion
         hegadb_warnings
 )
 
