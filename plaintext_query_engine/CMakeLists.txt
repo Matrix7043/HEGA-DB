@@ -56,6 +56,7 @@ endif()
 add_library(hegadb_plaintext_query_engine_service
   service/Config.cpp
   service/RequestMapper.cpp
+  service/EngineService.cpp
 )
 
 target_include_directories(hegadb_plaintext_query_engine_service
@@ -68,6 +69,7 @@ target_link_libraries(hegadb_plaintext_query_engine_service
     hegadb_plaintext_query_engine
     hegadb_engine_transport_types
   PRIVATE
+    hegadb_logging
     hegadb_warnings
 )
 
