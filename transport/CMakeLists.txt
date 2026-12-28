@@ -244,4 +244,19 @@ if(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
         hegadb_warnings
 )
 
+  # Used by the engine service.
+  add_library(hegadb_engine_server_transport
+    src/grpc/EngineServiceImpl.cpp
+    src/grpc/GrpcEngineServer.cpp
+    src/EngineServerTransportFactory.cpp
+)
+
+  target_link_libraries(hegadb_engine_server_transport
+    PUBLIC
+        hegadb_engine_transport_types
+    PRIVATE
+        hegadb_engine_proto_conversion
+        hegadb_warnings
+)
+
 endif()
