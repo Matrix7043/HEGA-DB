@@ -1232,5 +1232,106 @@ Result<Config> loadConfig(std::vector<std::string> const& args, Environment cons
   decimal number of at least 1.
 - The default address accepts connections from **this machine only**: requests
   hold decrypted rows, and the connection isn't encrypted.
-- Logs may hold request IDs, table names, row counts and statuses. Never cell
-  values.
+- What the service logs: see [Logging](#logging).
+
+### Logging
+
+*(Step 11.)* Requests hold decrypted patient data. The logs must stay useful
+without ever containing any of it, so what may be logged is a closed list:
+
+| Allowed | Never |
+| --- | --- |
+| request ID (in its [loggable form](#request-context)), counts of tables, rows and batches, duration, status **code** | cell values, masks, table and column names, projections, status **messages**, exception texts |
+
+Names and messages are on the "never" side because the client writes them: a
+value pasted into a column name would come back in `column '…' not found`. The
+client still receives the full message. The log has the code, and the request
+ID to connect the two.
+
+#### Request context
+
+```cpp
+// include/hegadb/plaintext_query_engine/RequestContext.h, engine core
+struct RequestContext {
+    std::string requestId;                          // loggable form
+    std::chrono::steady_clock::time_point start;
+    std::size_t tableCount { 0 };
+};
+
+std::string loggableRequestId(std::string const& requestId);
+RequestContext makeRequestContext(std::string const& requestId, std::size_t tableCount);
+```
+
+- `loggableRequestId` returns the ID unchanged if it is 1 to 64 characters, all
+  ASCII letters, digits, `-`, `_` or `.`. Anything else becomes `<invalid>`.
+  A line break in an ID could otherwise forge a log line.
+- `makeRequestContext` stores the loggable form and starts the clock. Batches
+  still carry the client's own ID, unchanged.
+- The header uses the standard library only: the core has no logger.
+- An ID is logged as it is, so a client must not put data in it.
+
+#### Status names
+
+```cpp
+// Status.h
+std::string_view toString(StatusCode code) noexcept;   // "Ok", "NotFound", …
+```
+
+The enumerator's own name. A value outside the enum gives `Unknown`.
+
+#### Scoped timer
+
+```cpp
+// service/ScopedTimer.h, namespace hegadb::plaintext::service
+class ScopedTimer {
+public:
+    explicit ScopedTimer(RequestContext const& context);
+    ~ScopedTimer();
+    ScopedTimer(ScopedTimer const&) = delete;
+    ScopedTimer& operator=(ScopedTimer const&) = delete;
+};
+```
+
+Its destructor logs the time since `context.start`, on every way out of the
+scope, an exception included. It keeps copies of what it needs, so it may
+outlive the context. It never throws.
+
+#### Log events
+
+```cpp
+// service/LogEvents.h, namespace hegadb::plaintext::service
+struct ResultCounts {
+    std::size_t rows { 0 };
+    std::size_t batches { 0 };      // data batches, not the closing one
+};
+
+void logReceived(RequestContext const& context, std::size_t rowsIn);
+void logPlanned(RequestContext const& context);
+void logFinished(RequestContext const& context, ResultCounts const& sent);
+void logFailed(RequestContext const& context, StatusCode code, ResultCounts const& sent);
+void logCancelled(RequestContext const& context, ResultCounts const& sent);
+```
+
+No parameter can hold a value, a name or a message. That is the redaction rule,
+enforced by the types.
+
+| Event | Level | Text |
+| --- | --- | --- |
+| Received | `info` | `request=<id> event=received tables=<n> rows_in=<n>` |
+| Planned: mapped, and accepted by `validate` | `debug` | `request=<id> event=planned` |
+| Finished | `info` | `request=<id> event=finished status=Ok rows_out=<n> batches=<n>` |
+| Failed | `warn` | `request=<id> event=failed status=<code> rows_out=<n> batches=<n>` |
+| Cancelled: the client went away | `info` | `request=<id> event=cancelled rows_out=<n> batches=<n>` |
+| Timer | `info` | `request=<id> event=timer duration_ms=<n.nnn>` |
+
+Every request logs, in this order: `received`; `planned`, if it got that far;
+exactly one of `finished`, `failed` or `cancelled`; and last, exactly one
+`timer`. If the handler throws, it logs `failed status=Internal` and lets the
+exception continue to the transport.
+
+A client that is gone when a successful result's closing batch is written
+counts as `cancelled`. A failed request stays `failed`, whether or not the
+client hears about it.
+
+Only `main.cpp`, `LogEvents.cpp` and `ScopedTimer.cpp` may write to a log or to
+the console. The engine core and the engine transport never do.
