@@ -77,3 +77,20 @@ target_compile_options(hegadb_plaintext_query_engine_service
   PRIVATE
     -Wconversion -Werror
 )
+
+add_executable(plaintext_query_engine_microservice
+  service/main.cpp
+)
+
+target_link_libraries(plaintext_query_engine_microservice
+  PRIVATE
+    hegadb_plaintext_query_engine_service
+    hegadb_engine_server_transport
+    hegadb_logging
+    hegadb_warnings
+)
+
+target_compile_options(plaintext_query_engine_microservice
+  PRIVATE
+    -Wconversion -Werror
+)

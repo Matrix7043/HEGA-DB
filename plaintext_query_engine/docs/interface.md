@@ -1225,6 +1225,7 @@ Result<Config> loadConfig(std::vector<std::string> const& args, Environment cons
 - A flag beats the environment, which beats the default. A flag's value is
   the next argument (`--listen 127.0.0.1:6000`).
 - `args` doesn't include the program name.
+- The executable also takes `--help`: it prints the settings and exits.
 - `InvalidArgument`, naming the flag or variable: an unknown flag, a flag
   without a value, an empty address, a level that isn't `trace`, `debug`,
   `info`, `warn`, `error`, `critical` or `off`, or a number that isn't a whole
