@@ -47,3 +47,29 @@ if(PQE_BUILD_BENCH)
   target_link_libraries(pqe_join_bench PRIVATE hegadb_plaintext_query_engine hegadb_warnings)
   target_compile_options(pqe_join_bench PRIVATE -Wconversion -Werror)
 endif()
+
+# ============================================================
+# Engine service: connects the transport to the engine core. The core above
+# links nothing from here.
+# ============================================================
+
+add_library(hegadb_plaintext_query_engine_service
+  service/Config.cpp
+)
+
+target_include_directories(hegadb_plaintext_query_engine_service
+  PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/service/include
+)
+
+target_link_libraries(hegadb_plaintext_query_engine_service
+  PUBLIC
+    hegadb_plaintext_query_engine
+  PRIVATE
+    hegadb_warnings
+)
+
+target_compile_options(hegadb_plaintext_query_engine_service
+  PRIVATE
+    -Wconversion -Werror
+)
