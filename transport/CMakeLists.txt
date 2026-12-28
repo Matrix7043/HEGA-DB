@@ -14,6 +14,7 @@ find_package(gRPC CONFIG REQUIRED)
 set(HEGADB_GRPC_PROTO_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/service.proto
     ${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/catalog_service.proto
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/engine_service.proto
 )
 
 protobuf_generate(
@@ -28,6 +29,7 @@ protobuf_generate(
 set(HEGADB_GRPC_GRPC_SRCS
     ${CMAKE_CURRENT_BINARY_DIR}/service.grpc.pb.cc
     ${CMAKE_CURRENT_BINARY_DIR}/catalog_service.grpc.pb.cc
+    ${CMAKE_CURRENT_BINARY_DIR}/engine_service.grpc.pb.cc
 )
 
 add_custom_command(
@@ -39,9 +41,11 @@ add_custom_command(
         "-I${CMAKE_SOURCE_DIR}/protocol/proto"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/service.proto"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/catalog_service.proto"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/engine_service.proto"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/service.proto"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/catalog_service.proto"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/grpc/proto/engine_service.proto"
         gRPC::grpc_cpp_plugin
 )
 
