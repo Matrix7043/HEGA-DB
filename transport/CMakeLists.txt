@@ -209,3 +209,16 @@ if(HEGADB_BUILD_SERVER)
 )
 
 endif()
+
+# ============================================================
+# Engine Transport Types
+#
+# Plain structs and interfaces: no protobuf, no gRPC.
+# ============================================================
+
+add_library(hegadb_engine_transport_types INTERFACE)
+
+target_include_directories(hegadb_engine_transport_types
+    INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
