@@ -222,3 +222,26 @@ target_include_directories(hegadb_engine_transport_types
     INTERFACE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+# ============================================================
+# Engine gRPC Transport
+#
+# protobuf and gRPC are linked PRIVATE: they stay inside these libraries.
+# ============================================================
+
+if(HEGADB_BUILD_PLAINTEXT_QUERY_ENGINE)
+
+  # Wire messages <-> transport structs, shared by the server and the client.
+  add_library(hegadb_engine_proto_conversion
+    src/grpc/EngineProtoConversion.cpp
+)
+
+  target_link_libraries(hegadb_engine_proto_conversion
+    PUBLIC
+        hegadb_engine_transport_types
+        hegadb_grpc_stub
+    PRIVATE
+        hegadb_warnings
+)
+
+endif()
