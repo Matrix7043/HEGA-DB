@@ -2,6 +2,30 @@
 
 namespace hegadb::plaintext {
 
+std::string_view toString(StatusCode code) noexcept
+{
+    // No default: the compiler then warns when a new code has no name here.
+    switch (code) {
+    case StatusCode::Ok:
+        return "Ok";
+    case StatusCode::InvalidArgument:
+        return "InvalidArgument";
+    case StatusCode::NotFound:
+        return "NotFound";
+    case StatusCode::AlreadyExists:
+        return "AlreadyExists";
+    case StatusCode::TypeMismatch:
+        return "TypeMismatch";
+    case StatusCode::ResourceExhausted:
+        return "ResourceExhausted";
+    case StatusCode::DeadlineExceeded:
+        return "DeadlineExceeded";
+    case StatusCode::Internal:
+        return "Internal";
+    }
+    return "Unknown";
+}
+
 Status::Status(StatusCode code, std::string const& message)
     : code_(code)
     , message_(message)

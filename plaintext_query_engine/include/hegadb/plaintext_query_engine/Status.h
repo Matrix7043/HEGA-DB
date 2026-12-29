@@ -2,6 +2,8 @@
 #define PLAINTEXT_QUERY_ENGINE_STATUS_H
 
 #include <string>
+#include <string_view>
+
 namespace hegadb::plaintext {
 
 enum class StatusCode {
@@ -14,6 +16,10 @@ enum class StatusCode {
     DeadlineExceeded,
     Internal
 };
+
+// The enumerator's own name, for example "NotFound". "Unknown" for a value
+// outside the enum.
+std::string_view toString(StatusCode code) noexcept;
 
 class [[nodiscard]] Status {
 
