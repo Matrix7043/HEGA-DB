@@ -58,6 +58,7 @@ add_library(hegadb_plaintext_query_engine_service
   service/Config.cpp
   service/RequestMapper.cpp
   service/EngineService.cpp
+  service/ScopedTimer.cpp
 )
 
 target_include_directories(hegadb_plaintext_query_engine_service
