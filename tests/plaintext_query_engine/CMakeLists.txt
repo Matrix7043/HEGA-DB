@@ -35,6 +35,10 @@ add_executable(pqe_tests
     null_test.cpp
     plan_test.cpp
     request_context_test.cpp
+    memory_budget_test.cpp
+    deadline_test.cpp
+    concurrency_gate_test.cpp
+    execution_limits_test.cpp
 )
 
 target_link_libraries(pqe_tests
@@ -55,7 +59,8 @@ target_compile_options(pqe_tests
 # include(GoogleTest) and find_package(GTest) are already done by the parent
 # tests/CMakeLists.txt, so GTest::gtest_main and gtest_discover_tests are
 # available here.
-gtest_discover_tests(pqe_tests)
+# A deadlock in the gate or the budget (step 12) must fail, not hang.
+gtest_discover_tests(pqe_tests PROPERTIES TIMEOUT 60)
 
 # ============================================================
 # Service and transport tests (step 10)
@@ -70,6 +75,7 @@ add_executable(pqe_service_tests
     service_config_test.cpp
     engine_service_test.cpp
     logging_test.cpp
+    service_limits_test.cpp
 )
 
 target_link_libraries(pqe_service_tests
