@@ -134,6 +134,7 @@ hegadb_test_group(server.execution
     execution_parameters_tests
     end_to_end_execution_tests
     join_query_tests
+    create_and_insert_tests
 )
 
 hegadb_test_group(server.planner

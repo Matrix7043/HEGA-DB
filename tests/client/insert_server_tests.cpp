@@ -19,6 +19,7 @@
 
 // What the server does with an INSERT: it recognizes the statement and
 // answers that it is not implemented yet.
+// 8, if you say so :P
 
 namespace {
 
@@ -70,8 +71,7 @@ TEST(InsertReceiverTest, AnswersNotImplemented)
     EXPECT_EQ(response.status().code(), proto::STATUS_ERROR);
 
     auto const& message = response.status().message();
-    EXPECT_NE(message.find("INSERT INTO 'users'"), std::string::npos);
-    EXPECT_NE(message.find("not implemented"), std::string::npos);
+    EXPECT_NE(message.find("Table not found: users"), std::string::npos);
 
     // An error carries no result.
     EXPECT_FALSE(response.has_result());
@@ -89,7 +89,7 @@ TEST(InsertReceiverTest, AnswersNotImplementedForAllKindsOfInsert)
         auto response = receiver->executeQuery(makeRequest(sql, "ins"));
 
         EXPECT_EQ(response.status().code(), proto::STATUS_ERROR) << sql;
-        EXPECT_NE(response.status().message().find("not implemented"),
+        EXPECT_NE(response.status().message().find("Table not found: t"),
             std::string::npos)
             << sql;
     }
@@ -204,12 +204,11 @@ TEST_F(InsertGrpcTest, InsertReachesServerIntact)
     EXPECT_EQ(received->statement().SerializeAsString().find("alice"),
         std::string::npos);
 
-    // What the server answered: recognized, but not implemented yet.
+    // What the server answered: table does not exist on this test receiver.
     EXPECT_EQ(response.request_id().value(), "ins-grpc-001");
     ASSERT_TRUE(response.has_status());
     EXPECT_EQ(response.status().code(), proto::STATUS_ERROR);
-    EXPECT_NE(response.status().message().find("INSERT INTO 'users'"), std::string::npos);
-    EXPECT_NE(response.status().message().find("not implemented"), std::string::npos);
+    EXPECT_NE(response.status().message().find("Table not found: users"), std::string::npos);
 }
 
 } // namespace

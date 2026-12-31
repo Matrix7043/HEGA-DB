@@ -36,6 +36,11 @@ public:
         protocol::ExecuteQuery const& request,
         StreamingBatchConsumer consumer);
 
+    std::shared_ptr<catalog::Catalog const> const& getCatalog() const
+    {
+        return catalog_;
+    }
+
 private:
     execution::ExecutionResult executeCreateTable(protocol::CreateTableStatement const& stmt);
     execution::ExecutionResult executeInsert(protocol::InsertStatement const& stmt, protocol::ExecuteQuery const& request);

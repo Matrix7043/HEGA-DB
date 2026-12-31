@@ -381,7 +381,7 @@ TEST_F(InsertEncoderTest, WithoutColumnListSendsNoColumns)
 TEST_F(InsertEncoderTest, StatementCarriesNoPlaintext)
 {
     auto request = encodeSql(
-        "INSERT INTO users (id, name) VALUES (123456789, 'very-secret-name');");
+        "INSERT INTO users (id, name) VALUES (42, 'very-secret-name');");
 
     // The statement refers to the values by parameter index only.
     auto const wire = request.statement().SerializeAsString();

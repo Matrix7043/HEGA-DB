@@ -223,6 +223,9 @@ TEST_F(ServerCreateAndInsertTest, InsertSingleRowSuccess)
     insert->set_table("ITEMS");
     insert->add_columns("id");
     insert->add_columns("active");
+    auto* row = insert->add_rows();
+    row->add_values()->mutable_parameter_ref()->set_parameter_index(0);
+    row->add_values()->mutable_parameter_ref()->set_parameter_index(1);
 
     auto* p0 = insert_req.add_parameters();
     p0->set_index(0);
@@ -292,6 +295,7 @@ TEST_F(ServerCreateAndInsertTest, InsertMultipleRowsWithHomomorphicRotation)
         auto* insert = insert_req.mutable_statement()->mutable_insert_statement();
         insert->set_table("SCORES");
         insert->add_columns("val");
+        insert->add_rows()->add_values()->mutable_parameter_ref()->set_parameter_index(0);
 
         auto* p = insert_req.add_parameters();
         p->set_index(0);
@@ -317,6 +321,71 @@ TEST_F(ServerCreateAndInsertTest, InsertMultipleRowsWithHomomorphicRotation)
     EXPECT_EQ(slots[0], 10);
     EXPECT_EQ(slots[1], 20);
     EXPECT_EQ(slots[2], 30);
+    EXPECT_EQ(slots[3], 0);
+
+    table->close();
+}
+
+TEST_F(ServerCreateAndInsertTest, InsertThreeRowsInSingleStatementStoresInOrder)
+{
+    // Step 1: Create table
+    hegadb::protocol::ExecuteQuery create_req;
+    create_req.mutable_protocol_version()->set_major(1);
+    create_req.mutable_protocol_version()->set_minor(1);
+    create_req.mutable_request_id()->set_value("req-create-three-rows");
+
+    auto* create = create_req.mutable_statement()->mutable_create_table_statement();
+    create->set_table("ORDERED_SCORES");
+    auto* col = create->add_columns();
+    col->set_name("val");
+    col->set_data_type(hegadb::protocol::DATA_TYPE_INTEGER);
+    col->set_nullable(false);
+
+    auto create_resp = receiver_->executeQuery(create_req);
+    ASSERT_EQ(create_resp.status().code(), hegadb::protocol::STATUS_OK);
+
+    // Step 2: Build a single INSERT statement with 3 rows
+    std::vector<int64_t> values = {11, 22, 33};
+    hegadb::protocol::ExecuteQuery insert_req;
+    insert_req.mutable_protocol_version()->set_major(1);
+    insert_req.mutable_protocol_version()->set_minor(1);
+    insert_req.mutable_request_id()->set_value("req-insert-three-rows");
+
+    auto* insert = insert_req.mutable_statement()->mutable_insert_statement();
+    insert->set_table("ORDERED_SCORES");
+    insert->add_columns("val");
+
+    for (uint32_t i = 0; i < values.size(); ++i) {
+        auto val_ct = encryption_->encryptInsert(hegadb::crypto::Plaintext(values[i]));
+        auto* val_openfhe = dynamic_cast<hegadb::crypto::OpenFHECiphertext*>(val_ct.get());
+        ASSERT_NE(val_openfhe, nullptr);
+
+        auto* p = insert_req.add_parameters();
+        p->set_index(i);
+        p->set_ciphertext(val_openfhe->serialize());
+
+        insert->add_rows()->add_values()->mutable_parameter_ref()->set_parameter_index(i);
+    }
+
+    auto insert_resp = receiver_->executeQuery(insert_req);
+    ASSERT_EQ(insert_resp.status().code(), hegadb::protocol::STATUS_OK);
+
+    // Step 3: Verify all 3 rows are stored in order (slots 0, 1, 2)
+    auto table = storage_->openTable("ORDERED_SCORES");
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(table->getRowCount(), 3);
+
+    table->open();
+    auto batch = table->nextBatch();
+    ASSERT_TRUE(batch.has_value());
+    EXPECT_EQ(batch->row_count, 3);
+
+    auto const& val_col = batch->columns.at("val");
+    auto slots = decryptRawSlots(*encryption_, val_col);
+
+    EXPECT_EQ(slots[0], 11);
+    EXPECT_EQ(slots[1], 22);
+    EXPECT_EQ(slots[2], 33);
     EXPECT_EQ(slots[3], 0);
 
     table->close();

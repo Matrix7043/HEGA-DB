@@ -36,7 +36,6 @@ add_library(hegadb_server
     src/operators/ProjectionOperator.cpp
 
     # Evaluators
-    src/evaluator/ExpressionEvaluator.cpp
     src/evaluator/PredicateEvaluator.cpp
     src/evaluator/ComparisonEvaluator.cpp
     src/evaluator/LogicalEvaluator.cpp
