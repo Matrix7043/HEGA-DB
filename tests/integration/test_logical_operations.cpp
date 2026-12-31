@@ -24,9 +24,9 @@
 #include <hegadb/crypto/BFVEncryption.h>
 #include <hegadb/crypto/OpenFHEContext.h>
 
-// Execution utilities
-#include <hegadb/execution/ResultDecryptor.h>
-#include <hegadb/execution/ResultFormatter.h>
+// Integration test utilities
+#include "ResultDecryptor.h"
+#include "ResultFormatter.h"
 #include <hegadb/types/DataType.h>
 
 #include <iostream>
@@ -238,7 +238,7 @@ bool runLogicalQueryTest(
 
     // 5. Client Decryption
     auto t_dec_start = std::chrono::high_resolution_clock::now();
-    execution::ResultDecryptor decryptor(harness.encryption);
+    test::ResultDecryptor decryptor(harness.encryption);
     auto decrypted = decryptor.decrypt(result, proj_col_names, proj_col_types);
     auto t_dec_end = std::chrono::high_resolution_clock::now();
     double dec_ms = std::chrono::duration<double, std::milli>(t_dec_end - t_dec_start).count();

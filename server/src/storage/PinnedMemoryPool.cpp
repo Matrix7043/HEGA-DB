@@ -9,6 +9,7 @@
 
 namespace hegadb::server::storage {
 
+// TODO: Look into thrashing
 PinnedMemoryPool::PinnedMemoryPool(size_t block_capacity_bytes)
     : capacity_(block_capacity_bytes)
 {

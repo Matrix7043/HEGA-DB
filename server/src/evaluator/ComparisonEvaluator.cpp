@@ -1,6 +1,10 @@
 #include <hegadb/server/evaluator/ComparisonEvaluator.h>
 #include <hegadb/server/evaluator/ComparisonPolynomial.h>
 #include <hegadb/logging/Logger.h>
+#include <algorithm>
+#include <cmath>
+#include <list>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -114,6 +118,68 @@ execution::EncryptedMask ComparisonEvaluator::evaluateOpOnDiff(
         execution::MaskKind::DIFF_NONZERO);
 }
 
+namespace {
+
+struct ContextScalarCache {
+    std::weak_ptr<lbcrypto::CryptoContextImpl<lbcrypto::DCRTPoly>> ctx_weak;
+    std::vector<int64_t> scratch;
+    std::unordered_map<int64_t, lbcrypto::Plaintext> plaintexts;
+};
+
+} // namespace
+
+lbcrypto::Plaintext ComparisonEvaluator::getScalarPlaintext(
+    lbcrypto::CryptoContext<lbcrypto::DCRTPoly> const& ctx,
+    int64_t value)
+{
+    static std::mutex cache_mutex;
+    static std::list<ContextScalarCache> caches;
+
+    std::lock_guard<std::mutex> lock(cache_mutex);
+
+    // Prune expired contexts so temporary test contexts never leak cached plaintexts
+    caches.remove_if([](ContextScalarCache const& entry) {
+        return entry.ctx_weak.expired();
+    });
+
+    ContextScalarCache* target = nullptr;
+    for (auto& entry : caches) {
+        if (entry.ctx_weak.lock() == ctx) {
+            target = &entry;
+            break;
+        }
+    }
+
+    if (!target) {
+        if (caches.size() >= 4) {
+            caches.pop_front();
+        }
+        caches.push_back(ContextScalarCache {
+            ctx,
+            std::vector<int64_t>(ctx->GetRingDimension(), 0),
+            {}
+        });
+        target = &caches.back();
+    }
+
+    auto it = target->plaintexts.find(value);
+    if (it != target->plaintexts.end()) {
+        return it->second;
+    }
+
+    std::fill(target->scratch.begin(), target->scratch.end(), value);
+    auto pt = ctx->MakePackedPlaintext(target->scratch);
+    pt->SetFormat(Format::EVALUATION);
+    target->plaintexts.emplace(value, pt);
+    return pt;
+}
+
+lbcrypto::Plaintext ComparisonEvaluator::getOnesPlaintext(
+    lbcrypto::CryptoContext<lbcrypto::DCRTPoly> const& ctx)
+{
+    return getScalarPlaintext(ctx, 1);
+}
+
 lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evalExponentiationBySquaring(
     lbcrypto::Ciphertext<lbcrypto::DCRTPoly> const& base,
     uint64_t exponent,
@@ -122,8 +188,7 @@ lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evalExponentiation
     if (exponent == 0) {
         // Return ciphertext encrypting 1 in all slots: Enc(0) + 1
         auto zero_ct = ctx->EvalSub(base, base);
-        std::vector<int64_t> ones(ctx->GetRingDimension(), 1);
-        auto pt_one = ctx->MakePackedPlaintext(ones);
+        auto pt_one = getOnesPlaintext(ctx);
         return ctx->EvalAdd(zero_ct, pt_one);
     }
 
@@ -142,8 +207,7 @@ lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evalExponentiation
         }
         exp >>= 1;
         if (exp > 0) {
-            power = ctx->EvalMult(power, power);
-            ctx->RelinearizeInPlace(power);
+            power = ctx->EvalSquare(power);
         }
     }
 
@@ -159,9 +223,7 @@ lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evaluateEQOnDiff(
     // EQ(x, y) = 1 - (x - y)^(p - 1) mod p
     auto pow_ct = evalExponentiationBySquaring(diff, p - 1, ctx);
     auto neg_pow = ctx->EvalNegate(pow_ct);
-
-    std::vector<int64_t> ones(ctx->GetRingDimension(), 1);
-    auto pt_one = ctx->MakePackedPlaintext(ones);
+    auto pt_one = getOnesPlaintext(ctx);
 
     return ctx->EvalAdd(neg_pow, pt_one);
 }
@@ -231,42 +293,45 @@ lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evalPatersonStockm
 
     size_t d = coeffs.size() - 1; // degree
     if (d == 0) {
-        std::vector<int64_t> vec_c(ctx->GetRingDimension(), coeffs[0]);
-        auto pt_c = ctx->MakePackedPlaintext(vec_c);
+        auto pt_c = getScalarPlaintext(ctx, coeffs[0]);
         return ctx->EvalAdd(ctx->EvalSub(x, x), pt_c);
     }
 
-    // Determine baby-step parameter k as power of 2 for minimal tree depth
-    size_t k = 1;
-    while (k * k < d) {
-        k *= 2;
-    }
-    if (k * k > 2 * d && k > 2) {
-        k /= 2;
-    }
+    // Optimal baby-step size ~sqrt(d) minimizes total ct*ct multiplications
+    // (e.g., for d = 510: k = 23, m = 23 -> 65 ct*ct mults at depth 11).
+    size_t k = static_cast<size_t>(std::round(std::sqrt(static_cast<double>(d))));
     k = std::max<size_t>(1, std::min(k, d));
     size_t m = (d + k) / k;
 
-    // 1. Powers x^1, ..., x^k computed in a balanced binary tree to minimize multiplicative depth
+    // 1. Powers x^1, ..., x^k computed in a balanced binary tree (using EvalSquare on even indices)
     std::vector<lbcrypto::Ciphertext<lbcrypto::DCRTPoly>> baby_steps(k + 1);
     baby_steps[1] = x;
     if (k >= 2) {
-        baby_steps[2] = ctx->EvalMult(x, x);
-        ctx->RelinearizeInPlace(baby_steps[2]);
+        baby_steps[2] = ctx->EvalSquare(x);
     }
     for (size_t i = 3; i <= k; ++i) {
         size_t half = i / 2;
-        baby_steps[i] = ctx->EvalMult(baby_steps[half], baby_steps[i - half]);
-        ctx->RelinearizeInPlace(baby_steps[i]);
+        if (i % 2 == 0) {
+            baby_steps[i] = ctx->EvalSquare(baby_steps[half]);
+        } else {
+            baby_steps[i] = ctx->EvalMult(baby_steps[half], baby_steps[i - half]);
+            ctx->RelinearizeInPlace(baby_steps[i]);
+        }
     }
 
     // 2. Giant steps w_j = x^(j*k) computed in a balanced binary tree
     std::vector<lbcrypto::Ciphertext<lbcrypto::DCRTPoly>> giant_steps(m);
-    giant_steps[1] = baby_steps[k];
-    for (size_t j = 2; j < m; ++j) {
-        size_t half = j / 2;
-        giant_steps[j] = ctx->EvalMult(giant_steps[half], giant_steps[j - half]);
-        ctx->RelinearizeInPlace(giant_steps[j]);
+    if (m > 1) {
+        giant_steps[1] = baby_steps[k];
+        for (size_t j = 2; j < m; ++j) {
+            size_t half = j / 2;
+            if (j % 2 == 0) {
+                giant_steps[j] = ctx->EvalSquare(giant_steps[half]);
+            } else {
+                giant_steps[j] = ctx->EvalMult(giant_steps[half], giant_steps[j - half]);
+                ctx->RelinearizeInPlace(giant_steps[j]);
+            }
+        }
     }
 
     // 3. Compute B_j(x) and total polynomial sum
@@ -274,26 +339,22 @@ lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evalPatersonStockm
 
     for (size_t j = 0; j < m; ++j) {
         lbcrypto::Ciphertext<lbcrypto::DCRTPoly> block_sum = nullptr;
+        int64_t const c0 = coeffs[j * k];
 
-        for (size_t i = 0; i < k && (j * k + i) <= d; ++i) {
+        for (size_t i = 1; i < k && (j * k + i) <= d; ++i) {
             int64_t coeff = coeffs[j * k + i];
             if (coeff == 0) continue;
 
-            std::vector<int64_t> vec_c(ctx->GetRingDimension(), coeff);
-            auto pt_c = ctx->MakePackedPlaintext(vec_c);
+            auto pt_c = getScalarPlaintext(ctx, coeff);
+            auto term = ctx->EvalMult(baby_steps[i], pt_c);
+            block_sum = (!block_sum) ? term : ctx->EvalAdd(block_sum, term);
+        }
 
-            lbcrypto::Ciphertext<lbcrypto::DCRTPoly> term;
-            if (i == 0) {
-                term = ctx->EvalAdd(ctx->EvalSub(x, x), pt_c);
-            } else {
-                term = ctx->EvalMult(baby_steps[i], pt_c);
-            }
-
-            if (!block_sum) {
-                block_sum = term;
-            } else {
-                block_sum = ctx->EvalAdd(block_sum, term);
-            }
+        if (c0 != 0) {
+            auto pt_c0 = getScalarPlaintext(ctx, c0);
+            block_sum = (!block_sum)
+                ? ctx->EvalAdd(ctx->EvalSub(x, x), pt_c0)
+                : ctx->EvalAdd(block_sum, pt_c0);
         }
 
         if (block_sum) {
@@ -305,11 +366,7 @@ lbcrypto::Ciphertext<lbcrypto::DCRTPoly> ComparisonEvaluator::evalPatersonStockm
                 ctx->RelinearizeInPlace(block_term);
             }
 
-            if (!total_res) {
-                total_res = block_term;
-            } else {
-                total_res = ctx->EvalAdd(total_res, block_term);
-            }
+            total_res = (!total_res) ? block_term : ctx->EvalAdd(total_res, block_term);
         }
     }
 

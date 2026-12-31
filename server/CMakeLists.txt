@@ -36,7 +36,6 @@ add_library(hegadb_server
     src/operators/ProjectionOperator.cpp
 
     # Evaluators
-    src/evaluator/ExpressionEvaluator.cpp
     src/evaluator/PredicateEvaluator.cpp
     src/evaluator/ComparisonEvaluator.cpp
     src/evaluator/LogicalEvaluator.cpp
@@ -52,6 +51,7 @@ add_library(hegadb_server
     src/storage/EncryptedBatch.cpp
 
     # Physical Storage Layer (Existing)
+    src/storage/CatalogLoader.cpp
     src/storage/PinnedMemoryPool.cpp
     src/storage/TableManifest.cpp
     src/storage/SegmentWriter.cpp
@@ -102,12 +102,12 @@ target_link_libraries(hegadb_server
 
         # Internal modules
         hegadb_catalog_client
+        hegadb_catalog_mutation_client_transport
         hegadb_logging
         hegadb_server_transport
         hegadb_types
         hegadb_crypto
         hegadb_protocol
-        hegadb_types
         hegadb_operations
 
     PRIVATE
@@ -130,7 +130,6 @@ add_executable(hegadb_server_app
 target_link_libraries(hegadb_server_app
     PRIVATE
         hegadb_server
-        hegadb_execution
         hegadb_server_transport
         hegadb_warnings
 )

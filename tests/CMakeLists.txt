@@ -1,3 +1,6 @@
+# Test groups (CTest labels): see TestGroups.cmake for how to run a group.
+include(${CMAKE_CURRENT_LIST_DIR}/TestGroups.cmake)
+
 # ============================================================
 # Client Tests
 # ============================================================
@@ -14,6 +17,20 @@ target_link_libraries(parser_tests
 add_test(
     NAME parser_tests
     COMMAND parser_tests
+)
+
+add_executable(parser_insert_tests
+    client/parser_insert_tests.cpp
+)
+
+target_link_libraries(parser_insert_tests
+    PRIVATE
+        hegadb_client_core
+)
+
+add_test(
+    NAME parser_insert_tests
+    COMMAND parser_insert_tests
 )
 
 
@@ -66,6 +83,20 @@ add_test(
     COMMAND ast_builder_ddl_tests
 )
 
+add_executable(ast_builder_insert_tests
+    client/ast_builder_insert_tests.cpp
+)
+
+target_link_libraries(ast_builder_insert_tests
+    PRIVATE
+        hegadb_client_core
+)
+
+add_test(
+    NAME ast_builder_insert_tests
+    COMMAND ast_builder_insert_tests
+)
+
 add_executable(ast_parameterizer_tests
     client/ast_parameterizer_tests.cpp
 )
@@ -107,6 +138,20 @@ target_link_libraries(semantic_validator_ddl_tests
 add_test(
     NAME semantic_validator_ddl_tests
     COMMAND semantic_validator_ddl_tests
+)
+
+add_executable(semantic_validator_insert_tests
+    client/semantic_validator_insert_tests.cpp
+)
+
+target_link_libraries(semantic_validator_insert_tests
+    PRIVATE
+        hegadb_client_core
+)
+
+add_test(
+    NAME semantic_validator_insert_tests
+    COMMAND semantic_validator_insert_tests
 )
 
 
@@ -407,7 +452,7 @@ add_test(
 
 include(GoogleTest)
 
-gtest_discover_tests(hegadb_grpc_tests)
+hegadb_discover_gtests(hegadb_grpc_tests)
 
 
 # ============================================================
@@ -426,7 +471,7 @@ target_link_libraries(server_receiver_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(server_receiver_tests)
+hegadb_discover_gtests(server_receiver_tests)
 
 
 # ============================================================
@@ -446,7 +491,44 @@ target_link_libraries(ddl_protocol_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(ddl_protocol_tests)
+hegadb_discover_gtests(ddl_protocol_tests)
+
+
+# ============================================================
+# INSERT protocol tests (extraction, parameterization, preparation, encoder)
+# ============================================================
+
+add_executable(insert_protocol_tests
+    client/insert_protocol_tests.cpp
+)
+
+target_link_libraries(insert_protocol_tests
+    PRIVATE
+        hegadb_client_core
+        GTest::gtest_main
+)
+
+hegadb_discover_gtests(insert_protocol_tests)
+
+
+# ============================================================
+# INSERT server tests (receiver + client -> gRPC -> server)
+# ============================================================
+
+add_executable(insert_server_tests
+    client/insert_server_tests.cpp
+)
+
+target_link_libraries(insert_server_tests
+    PRIVATE
+        hegadb_client_core
+        hegadb_server
+        hegadb_server_transport
+        hegadb_client_transport
+        GTest::gtest_main
+)
+
+hegadb_discover_gtests(insert_server_tests)
 
 
 # ============================================================
@@ -494,7 +576,7 @@ target_link_libraries(join_protocol_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(join_protocol_tests)
+hegadb_discover_gtests(join_protocol_tests)
 
 
 # ============================================================
@@ -514,7 +596,7 @@ target_link_libraries(storage_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(storage_tests)
+hegadb_discover_gtests(storage_tests)
 
 # ============================================================
 # Server Execution Engine Tests
@@ -531,7 +613,7 @@ target_link_libraries(execution_batch_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(execution_batch_tests)
+hegadb_discover_gtests(execution_batch_tests)
 
 add_executable(execution_parameters_tests
     server/execution_parameters_tests.cpp
@@ -544,7 +626,7 @@ target_link_libraries(execution_parameters_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(execution_parameters_tests)
+hegadb_discover_gtests(execution_parameters_tests)
 
 add_executable(query_planner_tests
     server/query_planner_tests.cpp
@@ -557,7 +639,7 @@ target_link_libraries(query_planner_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(query_planner_tests)
+hegadb_discover_gtests(query_planner_tests)
 
 add_executable(expression_planner_tests
     server/expression_planner_tests.cpp
@@ -570,7 +652,7 @@ target_link_libraries(expression_planner_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(expression_planner_tests)
+hegadb_discover_gtests(expression_planner_tests)
 
 add_executable(comparison_evaluator_tests
     server/comparison_evaluator_tests.cpp
@@ -583,7 +665,7 @@ target_link_libraries(comparison_evaluator_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(comparison_evaluator_tests)
+hegadb_discover_gtests(comparison_evaluator_tests)
 
 add_executable(end_to_end_execution_tests
     server/end_to_end_execution_tests.cpp
@@ -597,7 +679,7 @@ target_link_libraries(end_to_end_execution_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(end_to_end_execution_tests)
+hegadb_discover_gtests(end_to_end_execution_tests)
 
 add_executable(join_query_tests
     server/join_query_tests.cpp
@@ -612,10 +694,35 @@ target_link_libraries(join_query_tests
         GTest::gtest_main
 )
 
-gtest_discover_tests(join_query_tests)
+hegadb_discover_gtests(join_query_tests)
+
+# ============================================================
+# Server Create & Insert Tests
+# ============================================================
+
+add_executable(create_and_insert_tests
+    server/create_and_insert_tests.cpp
+)
+
+target_link_libraries(create_and_insert_tests
+    PRIVATE
+        hegadb_server
+        hegadb_catalog_client
+        hegadb_client_transport
+        hegadb_server_transport
+        hegadb_crypto
+        hegadb_protocol
+        GTest::gtest_main
+)
+
+gtest_discover_tests(create_and_insert_tests)
 
 # ============================================================
 # Integration Tests
 # ============================================================
+
+# Puts the group labels on the add_test() tests above and warns about any test
+# target that is in no group.
+hegadb_apply_test_groups()
 
 add_subdirectory(integration)

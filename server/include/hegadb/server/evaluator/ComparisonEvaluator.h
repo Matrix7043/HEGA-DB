@@ -6,6 +6,7 @@
 #include <hegadb/server/execution/EncryptedMask.h>
 #include <hegadb/server/planner/ExpressionPlanner.h>
 
+#include <unordered_map>
 #include <vector>
 
 namespace hegadb::server::evaluator {
@@ -78,6 +79,13 @@ private:
         lbcrypto::Ciphertext<lbcrypto::DCRTPoly> const& x,
         std::vector<int64_t> const& coeffs,
         lbcrypto::CryptoContext<lbcrypto::DCRTPoly> ctx);
+
+    static lbcrypto::Plaintext getScalarPlaintext(
+        lbcrypto::CryptoContext<lbcrypto::DCRTPoly> const& ctx,
+        int64_t value);
+
+    static lbcrypto::Plaintext getOnesPlaintext(
+        lbcrypto::CryptoContext<lbcrypto::DCRTPoly> const& ctx);
 
     crypto::OpenFHEContext& crypto_context_;
 };

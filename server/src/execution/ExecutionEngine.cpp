@@ -39,6 +39,16 @@ ExecutionResult ExecutionEngine::execute(
         join_op = j_op;
     }
     
+    if (join_op != nullptr && filter_op != nullptr) {
+        join_op->setWherePredicate(filter_op->getPredicate());
+        filter_op->setBypass(true);
+    }
+    if (join_op != nullptr) {
+        if (auto* proj_op = dynamic_cast<operators::ProjectionOperator*>(&root)) {
+            join_op->setProjectedColumns(proj_op->getColumnNames());
+        }
+    }
+
     // Execute the plan
     root.open(context);
 
@@ -69,7 +79,7 @@ ExecutionResult ExecutionEngine::execute(
         }
     }
 
-    if (filter_op != nullptr) {
+    if (filter_op != nullptr && !filter_op->isBypassed()) {
         try {
             auto f_mask = filter_op->getAccumulatedMask();
             if (final_mask.has_value()) {

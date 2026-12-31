@@ -110,12 +110,6 @@ if(HEGADB_BUILD_SERVER)
   add_subdirectory(server)
 endif()
 
-# Execution module depends on both client and server
-add_subdirectory(execution)
-
-# Tools for database setup and management
-add_subdirectory(tools/setup)
-
 if(HEGADB_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

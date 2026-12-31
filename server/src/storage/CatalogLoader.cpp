@@ -1,4 +1,4 @@
-#include <hegadb/execution/CatalogLoader.h>
+#include <hegadb/server/storage/CatalogLoader.h>
 
 #include <hegadb/catalog/CatalogSnapshot.h>
 #include <hegadb/catalog/TableSchema.h>
@@ -11,11 +11,10 @@
 #include <stdexcept>
 #include <unordered_map>
 
-namespace hegadb::execution {
+namespace hegadb::server::storage {
 
 namespace {
 
-// Convert the type string written by FileStorageWriter back to DataType.
 types::DataType parseDataType(std::string const& type_str)
 {
     if (type_str == "INTEGER") return types::DataType::Integer;
@@ -49,7 +48,7 @@ CatalogLoader::loadFromDirectory(std::string const& catalog_dir)
 
         logging::info("CatalogLoader: reading manifest: {}", path.string());
 
-        auto result = server::storage::TableManifest::deserialize(path.string());
+        auto result = TableManifest::deserialize(path.string());
         if (!result.has_value()) {
             logging::warn("CatalogLoader: failed to parse {}, skipping", path.string());
             continue;
@@ -85,4 +84,4 @@ CatalogLoader::loadFromDirectory(std::string const& catalog_dir)
     return std::make_shared<catalog::InMemoryCatalog>(snapshot);
 }
 
-} // namespace hegadb::execution
+} // namespace hegadb::server::storage

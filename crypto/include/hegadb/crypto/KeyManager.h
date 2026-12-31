@@ -11,7 +11,7 @@ class KeyManager {
 public:
 
     explicit KeyManager(OpenFHEContext& context);
-
+    ~KeyManager();
 
     void generateKeys();
 
@@ -21,6 +21,11 @@ public:
      * - Rotation keys (for SIMD operations)
      */
     void generateEvaluationKeys();
+
+    /**
+     * @brief Release evaluation keys owned by this KeyManager from OpenFHE's global cache
+     */
+    void clearEvaluationKeys();
 
     // BFV key accessors
     lbcrypto::PublicKey<lbcrypto::DCRTPoly> getBFVPublicKey() const;

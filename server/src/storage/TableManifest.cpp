@@ -249,7 +249,7 @@ ValueResult<TableManifest> TableManifest::deserialize(std::string const& file_pa
             };
 
             seg.file = extract_str("\"file\"");
-            seg.poly_N = static_cast<uint32_t>(extract_uint64("\"poly_N\"", 16384));
+            seg.poly_N = static_cast<uint32_t>(extract_uint64("\"poly_N\"", 32768));
             seg.param_scale_or_p = extract_uint64("\"param_scale_or_p\"", 65537);
             seg.rows_per_block = static_cast<uint32_t>(extract_uint64("\"rows_per_block\"", 1));
             seg.total_blocks = extract_uint64("\"total_blocks\"", 1);
