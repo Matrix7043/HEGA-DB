@@ -34,6 +34,7 @@ add_executable(pqe_tests
     plan_cleanup_test.cpp
     null_test.cpp
     plan_test.cpp
+    request_context_test.cpp
 )
 
 target_link_libraries(pqe_tests
@@ -68,6 +69,7 @@ add_executable(pqe_service_tests
     request_mapper_test.cpp
     service_config_test.cpp
     engine_service_test.cpp
+    logging_test.cpp
 )
 
 target_link_libraries(pqe_service_tests
@@ -75,6 +77,7 @@ target_link_libraries(pqe_service_tests
         hegadb_plaintext_query_engine_service
         hegadb_engine_server_transport
         hegadb_engine_client_transport
+        hegadb_logging
         GTest::gtest_main
         hegadb_warnings
 )
@@ -83,6 +86,12 @@ target_compile_options(pqe_service_tests
     PRIVATE
         -Wconversion
         -Werror
+)
+
+# logging_test.cpp reads the sources, to check who writes logs.
+target_compile_definitions(pqe_service_tests
+    PRIVATE
+        HEGADB_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
 # A server that never shuts down would hang its test, so give each a limit.
