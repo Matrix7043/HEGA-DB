@@ -6,7 +6,7 @@ namespace hegadb::plaintext {
 
 namespace {
 
-constexpr std::string_view kVersion { "0.0.0" };
+constexpr std::string_view kVersion { "0.1.0" };
 
 constexpr bool isDottedTriple(std::string_view text) noexcept
 {
