@@ -85,4 +85,16 @@ EngineStatus GrpcEngineClient::executeStream(
     return closingStatus.value();
 }
 
+std::string GrpcEngineClient::metrics()
+{
+    ::grpc::ClientContext context;
+    GetMetricsResponse response;
+    ::grpc::Status const status = stub_->GetMetrics(&context, GetMetricsRequest { }, &response);
+    if (!status.ok()) {
+        throw std::runtime_error("metrics call failed (gRPC code " + std::to_string(status.error_code())
+            + "): " + status.error_message());
+    }
+    return response.text();
+}
+
 }

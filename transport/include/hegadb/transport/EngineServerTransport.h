@@ -15,11 +15,16 @@ using EngineBatchWriter = std::function<bool(EngineResultBatch const&)>;
 class EngineServerTransport {
 public:
     using RequestHandler = std::function<void(EngineRequest const&, EngineBatchWriter)>;
+    using MetricsProvider = std::function<std::string()>;
 
     virtual ~EngineServerTransport() = default;
 
     // Call before start(). The handler runs on several threads at once.
     virtual void setRequestHandler(RequestHandler handler) = 0;
+
+    // Call before start(). Returns the text GetMetrics answers with. Runs on
+    // several threads at once.
+    virtual void setMetricsProvider(MetricsProvider provider) = 0;
 
     // Returns once the server is listening. Throws std::runtime_error if it can't.
     virtual void start() = 0;

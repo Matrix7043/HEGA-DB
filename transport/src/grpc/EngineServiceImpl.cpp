@@ -29,6 +29,11 @@ void EngineServiceImpl::setRequestHandler(EngineServerTransport::RequestHandler 
     handler_ = std::move(handler);
 }
 
+void EngineServiceImpl::setMetricsProvider(EngineServerTransport::MetricsProvider provider)
+{
+    metricsProvider_ = std::move(provider);
+}
+
 ::grpc::Status EngineServiceImpl::Execute(
     ::grpc::ServerContext* context,
     protocol::engine::EngineRequest const* request,
@@ -51,6 +56,22 @@ void EngineServiceImpl::setRequestHandler(EngineServerTransport::RequestHandler 
         return ::grpc::Status::OK;
     } catch (...) {
         // Fixed text: the exception's own may quote a cell value.
+        return { ::grpc::StatusCode::INTERNAL, "internal error" };
+    }
+}
+
+::grpc::Status EngineServiceImpl::GetMetrics(
+    ::grpc::ServerContext*,
+    GetMetricsRequest const*,
+    GetMetricsResponse* response)
+{
+    if (!metricsProvider_) {
+        return { ::grpc::StatusCode::FAILED_PRECONDITION, "no metrics provider configured" };
+    }
+    try {
+        response->set_text(metricsProvider_());
+        return ::grpc::Status::OK;
+    } catch (...) {
         return { ::grpc::StatusCode::INTERNAL, "internal error" };
     }
 }

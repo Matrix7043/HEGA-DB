@@ -17,6 +17,7 @@ public:
     ~GrpcEngineServer() override;
 
     void setRequestHandler(RequestHandler handler) override;
+    void setMetricsProvider(MetricsProvider provider) override;
 
     void start() override;
     void wait() override;

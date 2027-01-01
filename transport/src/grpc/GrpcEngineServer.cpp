@@ -23,6 +23,11 @@ void GrpcEngineServer::setRequestHandler(RequestHandler handler)
     service_.setRequestHandler(std::move(handler));
 }
 
+void GrpcEngineServer::setMetricsProvider(MetricsProvider provider)
+{
+    service_.setMetricsProvider(std::move(provider));
+}
+
 void GrpcEngineServer::start()
 {
     if (server_) {

@@ -18,6 +18,8 @@ public:
         EngineRequest const& request,
         BatchCallback callback) override;
 
+    std::string metrics() override;
+
 private:
     std::unique_ptr<PlaintextQueryEngine::Stub> stub_;
 };
