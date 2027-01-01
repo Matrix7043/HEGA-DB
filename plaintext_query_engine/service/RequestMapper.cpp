@@ -82,7 +82,7 @@ Result<Table> toTable(EngineTable const& source)
     return table;
 }
 
-Status checkRowLimit(EngineRequest const& request, Limits const& limits)
+Status checkInputLimits(EngineRequest const& request, Limits const& limits)
 {
     std::size_t rows = 0;
     for (EngineTable const& table : request.tables) {
@@ -91,6 +91,11 @@ Status checkRowLimit(EngineRequest const& request, Limits const& limits)
     if (rows > limits.maxInputRows) {
         return Status::resourceExhausted("the request has " + std::to_string(rows)
             + " input rows, the limit is " + std::to_string(limits.maxInputRows));
+    }
+    std::size_t const bytes = inputBytes(request);
+    if (bytes > limits.maxInputBytes) {
+        return Status::resourceExhausted("the request has " + std::to_string(bytes)
+            + " input bytes, the limit is " + std::to_string(limits.maxInputBytes));
     }
     return Status();
 }
@@ -149,10 +154,30 @@ EngineStatusCode toEngineStatusCode(StatusCode code)
 
 }
 
+std::size_t inputBytes(EngineRequest const& request)
+{
+    std::size_t bytes = 0;
+    for (EngineTable const& table : request.tables) {
+        for (EngineRow const& row : table.rows) {
+            for (EngineValue const& value : row) {
+                bytes += sizeof(Value);
+                auto const* const text = std::get_if<std::string>(&value.data);
+                if (value.valid && text != nullptr) { // otherwise it becomes NULL
+                    bytes += text->size();
+                }
+            }
+        }
+    }
+    for (transport::EngineMask const& mask : request.masks) {
+        bytes += mask.flags.size();
+    }
+    return bytes;
+}
+
 Result<Plan> toPlan(EngineRequest const& request, Limits const& limits)
 {
     // First, so an oversized request is refused before any row is copied.
-    PQE_RETURN_IF_ERROR(checkRowLimit(request, limits));
+    PQE_RETURN_IF_ERROR(checkInputLimits(request, limits));
 
     Plan plan;
     plan.batchSize = limits.batchSize;

@@ -17,11 +17,17 @@ namespace {
 
 constexpr char const* kUsage = R"(Usage: plaintext_query_engine_microservice [flags]
 
-  --listen <address>      default 127.0.0.1:50053   HEGADB_ENGINE_LISTEN
-  --log-level <level>     default info              HEGADB_ENGINE_LOG_LEVEL
-  --batch-size <rows>     default 1024              HEGADB_ENGINE_BATCH_SIZE
-  --max-input-rows <n>    default 1000000           HEGADB_ENGINE_MAX_INPUT_ROWS
-  --help                  show this text
+  --listen <address>            default 127.0.0.1:50053   HEGADB_ENGINE_LISTEN
+  --log-level <level>           default info              HEGADB_ENGINE_LOG_LEVEL
+  --batch-size <rows>           default 1024              HEGADB_ENGINE_BATCH_SIZE
+  --max-input-rows <n>          default 1000000           HEGADB_ENGINE_MAX_INPUT_ROWS
+  --max-input-bytes <n>         default 256 MiB           HEGADB_ENGINE_MAX_INPUT_BYTES
+  --max-result-rows <n>         default 1000000           HEGADB_ENGINE_MAX_RESULT_ROWS
+  --max-result-bytes <n>        default 256 MiB           HEGADB_ENGINE_MAX_RESULT_BYTES
+  --max-concurrent-queries <n>  default 8                 HEGADB_ENGINE_MAX_CONCURRENT_QUERIES
+  --memory-budget-bytes <n>     default 1 GiB             HEGADB_ENGINE_MEMORY_BUDGET_BYTES
+  --query-timeout-ms <n>        default 30000             HEGADB_ENGINE_QUERY_TIMEOUT_MS
+  --help                        show this text
 
 A flag beats its environment variable.
 )";

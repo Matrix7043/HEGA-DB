@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -62,6 +63,43 @@ Status setMaxInputRows(Config& config, std::string const& source, std::string co
     return parseCount(source, text, config.limits.maxInputRows);
 }
 
+Status setMaxInputBytes(Config& config, std::string const& source, std::string const& text)
+{
+    return parseCount(source, text, config.limits.maxInputBytes);
+}
+
+Status setMaxResultRows(Config& config, std::string const& source, std::string const& text)
+{
+    return parseCount(source, text, config.limits.maxResultRows);
+}
+
+Status setMaxResultBytes(Config& config, std::string const& source, std::string const& text)
+{
+    return parseCount(source, text, config.limits.maxResultBytes);
+}
+
+Status setMaxConcurrentQueries(Config& config, std::string const& source, std::string const& text)
+{
+    return parseCount(source, text, config.limits.maxConcurrentQueries);
+}
+
+Status setMemoryBudgetBytes(Config& config, std::string const& source, std::string const& text)
+{
+    return parseCount(source, text, config.limits.memoryBudgetBytes);
+}
+
+Status setQueryTimeout(Config& config, std::string const& source, std::string const& text)
+{
+    static constexpr std::size_t aDay = 24 * 60 * 60 * 1000;
+    std::size_t milliseconds = 0;
+    PQE_RETURN_IF_ERROR(parseCount(source, text, milliseconds));
+    if (milliseconds > aDay) {
+        return Status::invalidArgument(source + " must be at most " + std::to_string(aDay) + " (a day)");
+    }
+    config.limits.queryTimeout = std::chrono::milliseconds(milliseconds);
+    return Status();
+}
+
 struct Setting {
     std::string_view flag;
     std::string_view variable;
@@ -69,11 +107,17 @@ struct Setting {
 };
 
 // A new setting is one line here plus its setter.
-constexpr std::array<Setting, 4> kSettings { {
+constexpr std::array<Setting, 10> kSettings { {
     { "--listen", "HEGADB_ENGINE_LISTEN", setListenAddress },
     { "--log-level", "HEGADB_ENGINE_LOG_LEVEL", setLogLevel },
     { "--batch-size", "HEGADB_ENGINE_BATCH_SIZE", setBatchSize },
     { "--max-input-rows", "HEGADB_ENGINE_MAX_INPUT_ROWS", setMaxInputRows },
+    { "--max-input-bytes", "HEGADB_ENGINE_MAX_INPUT_BYTES", setMaxInputBytes },
+    { "--max-result-rows", "HEGADB_ENGINE_MAX_RESULT_ROWS", setMaxResultRows },
+    { "--max-result-bytes", "HEGADB_ENGINE_MAX_RESULT_BYTES", setMaxResultBytes },
+    { "--max-concurrent-queries", "HEGADB_ENGINE_MAX_CONCURRENT_QUERIES", setMaxConcurrentQueries },
+    { "--memory-budget-bytes", "HEGADB_ENGINE_MEMORY_BUDGET_BYTES", setMemoryBudgetBytes },
+    { "--query-timeout-ms", "HEGADB_ENGINE_QUERY_TIMEOUT_MS", setQueryTimeout },
 } };
 
 }
