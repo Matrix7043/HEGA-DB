@@ -4,6 +4,24 @@ get_directory_property(dir_opts COMPILE_OPTIONS)
 list(REMOVE_ITEM dir_opts -w)
 set_directory_properties(PROPERTIES COMPILE_OPTIONS "${dir_opts}")
 
+# Debug builds that catch memory and threading bugs. Each needs its own build
+# directory, because every object file must be built with the same flags:
+#   cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPQE_SANITIZE=address
+#   cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DPQE_SANITIZE=thread
+set(PQE_SANITIZE "" CACHE STRING "Sanitizer for the engine: empty, address (with undefined) or thread")
+set_property(CACHE PQE_SANITIZE PROPERTY STRINGS "" address thread)
+
+add_library(hegadb_engine_sanitizer INTERFACE)
+if(PQE_SANITIZE STREQUAL "address")
+  set(pqe_sanitizer_flags -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+elseif(PQE_SANITIZE STREQUAL "thread")
+  set(pqe_sanitizer_flags -fsanitize=thread -fno-omit-frame-pointer)
+elseif(NOT PQE_SANITIZE STREQUAL "")
+  message(FATAL_ERROR "PQE_SANITIZE must be empty, address or thread, not '${PQE_SANITIZE}'")
+endif()
+target_compile_options(hegadb_engine_sanitizer INTERFACE ${pqe_sanitizer_flags})
+target_link_options(hegadb_engine_sanitizer INTERFACE ${pqe_sanitizer_flags})
+
 add_library(hegadb_plaintext_query_engine
   src/Version.cpp
   src/Value.cpp
@@ -30,7 +48,10 @@ add_library(hegadb_plaintext_query_engine
 
 # hegadb_warnings (top-level CMakeLists.txt) gives -Wall -Wextra -Wpedantic.
 # The engine adds -Wconversion -Werror on top.
-target_link_libraries(hegadb_plaintext_query_engine PRIVATE hegadb_warnings)
+target_link_libraries(hegadb_plaintext_query_engine
+  PUBLIC hegadb_engine_sanitizer # PUBLIC: whoever links the engine needs it too
+  PRIVATE hegadb_warnings
+)
 target_compile_options(hegadb_plaintext_query_engine
   PRIVATE
     -Wconversion -Werror

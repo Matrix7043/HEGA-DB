@@ -223,6 +223,11 @@ target_include_directories(hegadb_engine_transport_types
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# Defined by plaintext_query_engine/; adds flags only with PQE_SANITIZE.
+if(TARGET hegadb_engine_sanitizer)
+  target_link_libraries(hegadb_engine_transport_types INTERFACE hegadb_engine_sanitizer)
+endif()
+
 # ============================================================
 # Engine gRPC Transport
 #
