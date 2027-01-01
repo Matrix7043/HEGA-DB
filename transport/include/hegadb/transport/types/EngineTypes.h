@@ -4,6 +4,7 @@
 // Plain C++ mirrors of the messages in protocol/proto/engine.proto. Callers of
 // the engine transport see only these, never protobuf or gRPC.
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -58,6 +59,10 @@ struct EngineRequest {
     std::vector<EngineMask> masks;
     std::optional<EngineJoin> join;
     std::vector<std::string> projection; // empty means *
+
+    // How long the client waits for the whole answer; in the server, the time
+    // that is left. Travels as the call's deadline, not in the message.
+    std::optional<std::chrono::milliseconds> timeout;
 };
 
 enum class EngineStatusCode {

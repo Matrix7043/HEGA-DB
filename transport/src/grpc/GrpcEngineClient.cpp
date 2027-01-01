@@ -4,11 +4,30 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include <chrono>
 #include <optional>
 #include <stdexcept>
 #include <string>
 
 namespace hegadb::transport::grpc {
+
+namespace {
+
+// Adding a huge timeout to the clock's time would overflow.
+std::chrono::system_clock::time_point deadlineAfter(std::chrono::milliseconds timeout)
+{
+    using Clock = std::chrono::system_clock;
+    Clock::time_point const now = Clock::now();
+    if (timeout >= std::chrono::duration_cast<std::chrono::milliseconds>(Clock::time_point::max() - now)) {
+        return Clock::time_point::max();
+    }
+    if (timeout.count() <= 0) {
+        return now;
+    }
+    return now + timeout;
+}
+
+}
 
 GrpcEngineClient::GrpcEngineClient(std::string const& address)
 {
@@ -30,6 +49,9 @@ EngineStatus GrpcEngineClient::executeStream(
     toProto(request, &message);
 
     ::grpc::ClientContext context;
+    if (request.timeout.has_value()) {
+        context.set_deadline(deadlineAfter(request.timeout.value()));
+    }
     auto const reader = stub_->Execute(&context, message);
 
     std::optional<EngineStatus> closingStatus;
@@ -50,6 +72,9 @@ EngineStatus GrpcEngineClient::executeStream(
 
     // Read returned false: no more messages. Only Finish says why.
     ::grpc::Status const status = reader->Finish();
+    if (status.error_code() == ::grpc::StatusCode::DEADLINE_EXCEEDED) {
+        return { EngineStatusCode::DeadlineExceeded, "the client's timeout passed" };
+    }
     if (!status.ok()) {
         throw std::runtime_error(
             "engine call failed (gRPC code " + std::to_string(status.error_code()) + "): " + status.error_message());
