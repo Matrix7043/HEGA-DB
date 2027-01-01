@@ -1,8 +1,8 @@
 # Plaintext query engine — interface
 
 The written contract of the engine. Code must match this document; when they
-disagree, one of them is a bug. Later steps add sections (columns, tables,
-expressions, operators, joins).
+disagree, one of them is a bug. To run the service, see the
+[runbook](runbook.md).
 
 ## Types
 
@@ -909,8 +909,8 @@ returns the first problem it finds, in this order:
 
 ```cpp
 // PlanBuilder.h
-Result<std::unique_ptr<Operator>> buildOperatorTree(Plan const& plan);
-Result<std::unique_ptr<Operator>> buildOperatorTree(Plan&&) = delete;
+Result<std::unique_ptr<Operator>> buildOperatorTree(Plan const& plan, ExecutionContext const& context = { });
+Result<std::unique_ptr<Operator>> buildOperatorTree(Plan&&, ExecutionContext const& context = { }) = delete;
 ```
 
 Validates the plan (returning `validate`'s error, and no tree), then builds
