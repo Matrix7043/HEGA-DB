@@ -25,6 +25,7 @@ add_library(hegadb_plaintext_query_engine
   src/Deadline.cpp
   src/MemoryBudget.cpp
   src/ConcurrencyGate.cpp
+  src/Metrics.cpp
 )
 
 # hegadb_warnings (top-level CMakeLists.txt) gives -Wall -Wextra -Wpedantic.
