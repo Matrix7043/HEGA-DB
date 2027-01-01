@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -48,7 +49,9 @@ void run(hegadb::plaintext::service::Config const& config)
     hegadb::logging::initialize(loggingConfig);
 
     auto const server = hegadb::transport::EngineServerTransportFactory::createGrpc(config.listenAddress);
-    server->setRequestHandler(hegadb::plaintext::service::makeRequestHandler(config.limits));
+    auto const resources = std::make_shared<hegadb::plaintext::service::EngineResources>(config.limits);
+    server->setRequestHandler(hegadb::plaintext::service::makeRequestHandler(config.limits, resources));
+    server->setMetricsProvider([resources] { return resources->metrics.render(resources->memory.bytesInUse()); });
     server->start();
     hegadb::logging::info("Plaintext query engine listening on {}", server->address());
     server->wait();

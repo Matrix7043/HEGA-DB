@@ -14,6 +14,7 @@
 #include <hegadb/plaintext_query_engine/service/RequestMapper.h>
 #include <hegadb/plaintext_query_engine/service/ScopedTimer.h>
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -84,6 +85,27 @@ Status checkResultLimits(ResultCounts const& sent, std::size_t bytesSent, Table 
     return Status();
 }
 
+// Records the time since start when it goes out of scope, as ScopedTimer logs it.
+class LatencyRecorder {
+
+public:
+    LatencyRecorder(Metrics& metrics, std::chrono::steady_clock::time_point start) noexcept
+        : metrics_(metrics)
+        , start_(start)
+    {
+    }
+    ~LatencyRecorder()
+    {
+        metrics_.recordLatency(std::chrono::steady_clock::now() - start_);
+    }
+    LatencyRecorder(LatencyRecorder const&) = delete;
+    LatencyRecorder& operator=(LatencyRecorder const&) = delete;
+
+private:
+    Metrics& metrics_;
+    std::chrono::steady_clock::time_point const start_;
+};
+
 // Logs exactly one of finished, failed or cancelled, unless it throws. sent
 // belongs to the caller, who still needs the counts after an exception.
 void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits const& limits,
@@ -94,6 +116,7 @@ void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits
         // The client gets the message, the log only the code.
         write(closingBatch(request.requestId, status));
         logFailed(context, status.code(), sent);
+        resources.metrics.recordError(status.code());
     };
 
     // Held until this function returns, in whatever way.
@@ -135,6 +158,7 @@ void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits
         }
         sent.rows += rows.rowCount();
         ++sent.batches;
+        resources.metrics.recordBatch(rows.rowCount());
         bytesSent += bytes;
         return Status();
     };
@@ -182,7 +206,10 @@ transport::EngineServerTransport::RequestHandler makeRequestHandler(
     return [limits, resources = std::move(resources)](EngineRequest const& request, EngineBatchWriter const& write) {
         RequestContext const context = makeRequestContext(request.requestId, request.tables.size());
         ScopedTimer const timer(context); // first, so it logs last
-        logReceived(context, countRows(request));
+        LatencyRecorder const latency(resources->metrics, context.start);
+        std::size_t const rowsIn = countRows(request);
+        logReceived(context, rowsIn);
+        resources->metrics.recordQuery(rowsIn);
 
         ResultCounts sent;
         try {
@@ -190,6 +217,7 @@ transport::EngineServerTransport::RequestHandler makeRequestHandler(
         } catch (...) {
             // No text: an exception's message may contain anything.
             logFailed(context, StatusCode::Internal, sent);
+            resources->metrics.recordError(StatusCode::Internal);
             throw; // the transport reports it to the client
         }
     };
