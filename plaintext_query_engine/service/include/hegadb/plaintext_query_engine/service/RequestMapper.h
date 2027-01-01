@@ -12,8 +12,12 @@
 
 namespace hegadb::plaintext::service {
 
+// What the request's rows and masks will take in the engine, by the rule of
+// estimatedBytes. Known before anything is copied.
+std::size_t inputBytes(transport::EngineRequest const& request);
+
 // Checks only what a Plan can't express (duplicate names, missing types or
-// data, the row limit). validate(Plan) does the rest.
+// data, the input limits). validate(Plan) does the rest.
 Result<Plan> toPlan(transport::EngineRequest const& request, Limits const& limits);
 
 // A data batch: every row of the table, lastBatch false, status Ok.

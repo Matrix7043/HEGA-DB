@@ -7,9 +7,10 @@
 #include <vector>
 namespace hegadb::plaintext {
 
-ScanOperator::ScanOperator(Table const& table, std::size_t batchSize)
+ScanOperator::ScanOperator(Table const& table, std::size_t batchSize, ExecutionContext const& context)
     : table_(table)
     , batchSize_(batchSize)
+    , context_(context)
 {
 }
 
@@ -28,6 +29,7 @@ Result<std::optional<Batch>> ScanOperator::next()
 {
     if (!isOpen_)
         return Status::invalidArgument("cannot access method 'next()' with operator not being open, consider calling 'open()' first");
+    PQE_RETURN_IF_ERROR(context_.deadline.check());
 
     if (scanOffset_ >= table_.rowCount())
         return std::optional<Batch> { };

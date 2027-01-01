@@ -207,8 +207,8 @@ A `Status` is a `StatusCode` plus a message (`Status.h`).
 | `NotFound` | Something referred to by name doesn't exist | `Table::column`, and so `evaluate`: unknown column. `ProjectionOperator::open`: unknown projected column. `HashJoinOperator::open`: unknown key column. `validate(Plan)`: an unknown table or column. (`Schema::indexOf` returns `std::optional` instead, see [Schema](#schema)) | `NotFound` |
 | `AlreadyExists` | Creating something whose name is already taken | `Schema::addColumn`: duplicate column name, and so `ProjectionOperator::open` and `validate(Plan)`: the same column projected twice, and `HashJoinOperator::open`: the same qualifier on both sides | `AlreadyExists` |
 | `TypeMismatch` | A value's type isn't allowed where it's used: operands that can't be compared (the "type error" cells in [Types](#which-comparisons-are-allowed)), a value of the wrong type for a column, or NULL in a NOT NULL column | `evaluate`, `Column::append`, `Table::appendRow`, `HashJoinOperator::open` and `validate(Plan)` (key types differ, or a Float key) | `TypeMismatch` |
-| `ResourceExhausted` | A size or memory limit would be exceeded | The engine service (`toPlan`): more input rows than `maxInputRows` | `ResourceExhausted` |
-| `DeadlineExceeded` | An operation ran out of time | *not yet*, no step uses it | `DeadlineExceeded` |
+| `ResourceExhausted` | A size or memory limit would be exceeded | Every cap in [Limits](#limits-and-timeouts): input, result, concurrent queries, memory budget | `ResourceExhausted` |
+| `DeadlineExceeded` | An operation ran out of time | Every operator's `next()`, once the query's [deadline](#deadline) has passed | `DeadlineExceeded` |
 | `Internal` | A bug in the engine, caught at run time instead of crashing | `Result<T>`: built from an OK `Status` (release builds only; debug builds assert) | `Internal` |
 
 ### Messages
@@ -939,9 +939,12 @@ ProjectionOperator  projection (or *)
 // Engine.h
 using BatchSink = std::function<Status(Table const& batch)>;
 
-Result<Table> execute(Plan const& plan);
-Status executeStreaming(Plan const& plan, BatchSink sink);
+Result<Table> execute(Plan const& plan, ExecutionContext const& context = { });
+Status executeStreaming(Plan const& plan, BatchSink sink, ExecutionContext const& context = { });
 ```
+
+`context` carries the deadline and the memory budget, see
+[Execution context](#execution-context). The default has neither.
 
 **`execute(plan)`** builds the tree and runs it with
 [`execute(Operator&)`](#execute): one table named `"result"`, every row, the
@@ -1038,6 +1041,7 @@ struct EngineRequest {
     std::vector<EngineMask> masks;
     std::optional<EngineJoin> join;
     std::vector<std::string> projection;   // empty means *
+    std::optional<std::chrono::milliseconds> timeout;   // see The client's timeout
 };
 
 enum class EngineStatusCode {
@@ -1089,6 +1093,7 @@ There are two kinds of failure, and they travel differently:
 | --- | --- | --- | --- |
 | **The query** | unknown column, wrong mask length | `OK` | `executeStream` returns the closing batch's `EngineStatus` |
 | **The call** | server unreachable, handler threw | not `OK` | `executeStream` throws `std::runtime_error` |
+| **The client's timeout** | the answer took longer than `EngineRequest::timeout` | `DEADLINE_EXCEEDED`, or `OK` if the server noticed first | `executeStream` returns `DeadlineExceeded` |
 
 So `TypeMismatch`, which gRPC has no code for, arrives as itself. Each engine
 `StatusCode` maps to the `EngineStatusCode` of the same name.
@@ -1172,6 +1177,8 @@ transport::EngineStatus toEngineStatus(Status const& status);
 
 // EngineService.h
 transport::EngineServerTransport::RequestHandler makeRequestHandler(Limits const& limits);
+transport::EngineServerTransport::RequestHandler makeRequestHandler(
+    Limits const& limits, std::shared_ptr<EngineResources> resources);   // see Limits and timeouts
 ```
 
 `toPlan` checks only what a `Plan` can't express, and leaves the rest to
@@ -1180,6 +1187,7 @@ transport::EngineServerTransport::RequestHandler makeRequestHandler(Limits const
 | Problem | Code |
 | --- | --- |
 | More than `maxInputRows` rows over all tables (checked first) | `ResourceExhausted` |
+| `inputBytes(request)` over `maxInputBytes` (checked second, still before any row is copied) | `ResourceExhausted` |
 | Two tables, or two masks, for the same table name | `AlreadyExists`, naming it |
 | A column of type `Unspecified` | `InvalidArgument`, naming it |
 | A value with `valid` true and no data | `InvalidArgument` |
@@ -1199,10 +1207,8 @@ rejected one. It stops as soon as the writer returns `false`.
 
 ```cpp
 // Config.h
-struct Limits {
-    std::size_t batchSize { kDefaultBatchSize };
-    std::size_t maxInputRows { 1'000'000 };
-};
+// Limits is in the engine core: see Limits and timeouts. service::Limits
+// is the same type.
 
 struct Config {
     std::string listenAddress { "127.0.0.1:50053" };
@@ -1221,6 +1227,12 @@ Result<Config> loadConfig(std::vector<std::string> const& args, Environment cons
 | Log level | `--log-level` | `HEGADB_ENGINE_LOG_LEVEL` | `info` |
 | Rows per batch | `--batch-size` | `HEGADB_ENGINE_BATCH_SIZE` | `1024` |
 | Input rows per request | `--max-input-rows` | `HEGADB_ENGINE_MAX_INPUT_ROWS` | `1000000` |
+| Input bytes per request | `--max-input-bytes` | `HEGADB_ENGINE_MAX_INPUT_BYTES` | `268435456` (256 MiB) |
+| Result rows per request | `--max-result-rows` | `HEGADB_ENGINE_MAX_RESULT_ROWS` | `1000000` |
+| Result bytes per request | `--max-result-bytes` | `HEGADB_ENGINE_MAX_RESULT_BYTES` | `268435456` (256 MiB) |
+| Queries at the same time | `--max-concurrent-queries` | `HEGADB_ENGINE_MAX_CONCURRENT_QUERIES` | `8` |
+| Memory over all queries | `--memory-budget-bytes` | `HEGADB_ENGINE_MEMORY_BUDGET_BYTES` | `1073741824` (1 GiB) |
+| Time per query | `--query-timeout-ms` | `HEGADB_ENGINE_QUERY_TIMEOUT_MS` | `30000` |
 
 - A flag beats the environment, which beats the default. A flag's value is
   the next argument (`--listen 127.0.0.1:6000`).
@@ -1229,7 +1241,7 @@ Result<Config> loadConfig(std::vector<std::string> const& args, Environment cons
 - `InvalidArgument`, naming the flag or variable: an unknown flag, a flag
   without a value, an empty address, a level that isn't `trace`, `debug`,
   `info`, `warn`, `error`, `critical` or `off`, or a number that isn't a whole
-  decimal number of at least 1.
+  decimal number of at least 1. The timeout may be at most `86400000` (a day).
 - The default address accepts connections from **this machine only**: requests
   hold decrypted rows, and the connection isn't encrypted.
 - What the service logs: see [Logging](#logging).
@@ -1335,3 +1347,188 @@ client hears about it.
 
 Only `main.cpp`, `LogEvents.cpp` and `ScopedTimer.cpp` may write to a log or to
 the console. The engine core and the engine transport never do.
+
+### Limits and timeouts
+
+*(Step 12.)* The engine refuses work it can't afford instead of crashing.
+Over a limit means an error; nothing waits in a queue and nothing spills to
+disk.
+
+```cpp
+// include/hegadb/plaintext_query_engine/Limits.h, engine core
+struct Limits {
+    std::size_t batchSize { kDefaultBatchSize };
+    std::size_t maxInputRows { 1'000'000 };
+    std::size_t maxInputBytes { 256 MiB };
+    std::size_t maxResultRows { 1'000'000 };
+    std::size_t maxResultBytes { 256 MiB };
+    std::size_t maxConcurrentQueries { 8 };
+    std::size_t memoryBudgetBytes { 1 GiB };
+    std::chrono::milliseconds queryTimeout { 30'000 };
+};
+```
+
+| Over | Code | When |
+| --- | --- | --- |
+| `maxConcurrentQueries` | `ResourceExhausted` | at the start of the request, before anything else is done |
+| `maxInputRows`, `maxInputBytes` | `ResourceExhausted` | before any row is copied |
+| `maxResultRows`, `maxResultBytes` | `ResourceExhausted` | before the batch that would go over is sent |
+| `memoryBudgetBytes`, all queries together | `ResourceExhausted` | before the memory is used |
+| `queryTimeout`, or the client's timeout if that is sooner | `DeadlineExceeded` | at the next check |
+
+Exactly at a limit is allowed. A refused request gets a complete stream (a
+closing batch with the error), and other queries aren't affected.
+
+#### Size estimate
+
+```cpp
+// MemoryBudget.h
+std::size_t estimatedBytes(Value const& value);   // sizeof(Value), plus the length of a text
+std::size_t estimatedBytes(Row const& row);       // its values
+std::size_t estimatedBytes(Table const& table);   // its cells; an empty table is 0
+
+// service/RequestMapper.h: the same rule before the rows are copied, plus one
+// byte per mask flag
+std::size_t inputBytes(transport::EngineRequest const& request);
+```
+
+An estimate, not a measurement: spare capacity in vectors, column names and
+the join's hash index aren't in it.
+
+#### Memory budget
+
+```cpp
+// include/hegadb/plaintext_query_engine/MemoryBudget.h, engine core
+class MemoryBudget {                      // neither copyable nor movable
+public:
+    explicit MemoryBudget(std::size_t capacity) noexcept;
+    std::size_t capacity() const noexcept;
+    std::size_t bytesInUse() const noexcept;
+};
+
+class MemoryReservation {                 // movable, not copyable
+public:
+    MemoryReservation() = default;
+    explicit MemoryReservation(MemoryBudget* budget) noexcept;
+    ~MemoryReservation();
+    Status grow(std::size_t bytes);
+    void release() noexcept;
+    std::size_t bytes() const noexcept;
+};
+```
+
+- One budget is shared by all queries. `bytesInUse()` is never above
+  `capacity()`, however many threads reserve at once.
+- `grow` takes all the bytes or none: `ResourceExhausted` changes nothing.
+- The destructor gives the bytes back. So does `release()`, after which the
+  reservation can grow again.
+- A moved-from reservation holds 0 bytes. Assigning to a reservation first
+  gives back what it held.
+- Without a budget (`nullptr`, or the default constructor) `grow` always
+  succeeds and `bytes()` stays 0.
+- The budget must outlive its reservations.
+
+What a query reserves:
+
+| Memory | From | To |
+| --- | --- | --- |
+| Its input, `inputBytes(request)` | before mapping | the end of the request |
+| The join's copy of the build side | while reading it | `close()` |
+| The join's current output batch, row by row | before each row is added | the next `next()`, or `close()` |
+| The batch being sent | before it is converted | after the write |
+
+Batches of at most `batchSize` rows inside scans, filters and projections
+aren't counted. Neither are gRPC's own buffers: the request message was already
+received, and each is at most 64 MiB.
+
+#### Deadline
+
+```cpp
+// include/hegadb/plaintext_query_engine/Deadline.h, engine core
+class Deadline {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    Deadline() = default;                                       // never expires
+    explicit Deadline(Clock::time_point at) noexcept;
+    static Deadline after(Clock::time_point start, std::chrono::milliseconds timeout) noexcept;
+    static Deadline sooner(Deadline const& a, Deadline const& b) noexcept;
+
+    bool expired() const noexcept;                              // now >= at
+    Status check() const;                                       // Ok, or DeadlineExceeded
+};
+```
+
+A timeout too large for the clock never expires. One of 0 or less has expired
+already.
+
+#### Execution context
+
+```cpp
+// include/hegadb/plaintext_query_engine/ExecutionContext.h, engine core
+struct ExecutionContext {
+    Deadline deadline;
+    MemoryBudget* budget { nullptr };     // not owned; nullptr: memory isn't counted
+};
+```
+
+`buildOperatorTree`, `execute(Plan)`, `executeStreaming` and the constructors
+of all four operators take one as their last parameter, by default an empty one.
+
+- **Every operator's `next()` checks the deadline first**, before it asks its
+  child. That includes a call that would only return the end. Calling `next()`
+  before `open()` is still `InvalidArgument`.
+- `HashJoinOperator` can produce a huge batch from a small one, so it also
+  checks at least once every 1024 output rows, and reserves each row before
+  adding it.
+- After such an error the tree is closed as after any other, and every
+  reservation is given back.
+
+Stopping is cooperative: the engine stops at the next check, not at once.
+
+#### Concurrency gate
+
+```cpp
+// include/hegadb/plaintext_query_engine/ConcurrencyGate.h, engine core
+class ConcurrencyGate {                   // neither copyable nor movable
+public:
+    class Pass;                           // movable, not copyable
+    explicit ConcurrencyGate(std::size_t maxQueries);
+    Result<Pass> enter();
+    std::size_t active() const;
+};
+```
+
+`enter()` never waits: over the cap it returns `ResourceExhausted`. The
+destructor of the `Pass` leaves the gate. A moved-from pass leaves nothing.
+The gate must outlive its passes.
+
+#### Shared resources
+
+```cpp
+// service/EngineService.h
+struct EngineResources {
+    explicit EngineResources(Limits const& limits);
+    MemoryBudget memory;
+    ConcurrencyGate gate;
+};
+```
+
+All requests of one handler share one `EngineResources`. Pass your own to
+watch it from outside (monitoring reads `memory.bytesInUse()`); otherwise the
+handler creates one. After a request has ended, in any way, it holds nothing.
+
+A refused request logs `received`, then `failed` with its code, as any other
+failure.
+
+#### The client's timeout
+
+`EngineRequest::timeout` is how long the client is prepared to wait, from the
+call to `executeStream` on. Empty means no limit of its own.
+
+- It travels as gRPC's own call deadline, not in the message. The server's
+  handler sees the time that is **left**, at least 0.
+- The query's deadline is the sooner of the client's and `queryTimeout`, both
+  counted from the moment the handler starts.
+- When the client's time is up, `executeStream` returns `DeadlineExceeded`
+  and doesn't throw. The callback may then not have seen a closing batch.

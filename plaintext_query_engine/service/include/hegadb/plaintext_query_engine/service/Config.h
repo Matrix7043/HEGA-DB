@@ -1,10 +1,9 @@
 #ifndef PLAINTEXT_QUERY_ENGINE_SERVICE_CONFIG_H
 #define PLAINTEXT_QUERY_ENGINE_SERVICE_CONFIG_H
 
-#include <hegadb/plaintext_query_engine/Plan.h>
+#include <hegadb/plaintext_query_engine/Limits.h>
 #include <hegadb/plaintext_query_engine/Result.h>
 
-#include <cstddef>
 #include <functional>
 #include <optional>
 #include <string>
@@ -12,10 +11,7 @@
 
 namespace hegadb::plaintext::service {
 
-struct Limits {
-    std::size_t batchSize { kDefaultBatchSize };
-    std::size_t maxInputRows { 1'000'000 }; // over all tables of one request
-};
+using plaintext::Limits; // so service::Limits names it too
 
 struct Config {
     // This machine only: requests hold decrypted rows, and the connection is

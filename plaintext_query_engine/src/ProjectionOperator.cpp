@@ -15,9 +15,10 @@
 
 namespace hegadb::plaintext {
 
-ProjectionOperator::ProjectionOperator(std::unique_ptr<Operator> child, std::vector<std::string> columns)
+ProjectionOperator::ProjectionOperator(std::unique_ptr<Operator> child, std::vector<std::string> columns, ExecutionContext const& context)
     : child_(std::move(child))
     , columns_(std::move(columns))
+    , context_(context)
 {
 }
 
@@ -76,6 +77,7 @@ Result<std::optional<Batch>> ProjectionOperator::next()
     if (!isOpen_) {
         return Status::invalidArgument("cannot access method 'next()', try calling 'open()' first");
     }
+    PQE_RETURN_IF_ERROR(context_.deadline.check());
     PQE_ASSIGN_OR_RETURN(auto batchR, child_->next());
     if (batchR.has_value()) {
 

@@ -1,9 +1,28 @@
 #include "hegadb/transport/grpc/EngineServiceImpl.h"
 #include "hegadb/transport/grpc/EngineProtoConversion.h"
 
+#include <algorithm>
+#include <chrono>
+#include <optional>
 #include <utility>
 
 namespace hegadb::transport::grpc {
+
+namespace {
+
+// gRPC says "no deadline" with the latest time there is.
+std::optional<std::chrono::milliseconds> timeLeft(::grpc::ServerContext const& context)
+{
+    using Clock = std::chrono::system_clock;
+    Clock::time_point const deadline = context.deadline();
+    if (deadline == Clock::time_point::max()) {
+        return std::nullopt;
+    }
+    auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+    return std::max(left, std::chrono::milliseconds { 0 });
+}
+
+}
 
 void EngineServiceImpl::setRequestHandler(EngineServerTransport::RequestHandler handler)
 {
@@ -11,7 +30,7 @@ void EngineServiceImpl::setRequestHandler(EngineServerTransport::RequestHandler 
 }
 
 ::grpc::Status EngineServiceImpl::Execute(
-    ::grpc::ServerContext* /*context*/,
+    ::grpc::ServerContext* context,
     protocol::engine::EngineRequest const* request,
     ::grpc::ServerWriter<protocol::engine::EngineResultBatch>* writer)
 {
@@ -26,7 +45,9 @@ void EngineServiceImpl::setRequestHandler(EngineServerTransport::RequestHandler 
     };
 
     try {
-        handler_(fromProto(*request), write);
+        EngineRequest engineRequest = fromProto(*request);
+        engineRequest.timeout = timeLeft(*context);
+        handler_(engineRequest, write);
         return ::grpc::Status::OK;
     } catch (...) {
         // Fixed text: the exception's own may quote a cell value.

@@ -1,4 +1,8 @@
+#include <hegadb/plaintext_query_engine/ConcurrencyGate.h>
+#include <hegadb/plaintext_query_engine/Deadline.h>
 #include <hegadb/plaintext_query_engine/Engine.h>
+#include <hegadb/plaintext_query_engine/ExecutionContext.h>
+#include <hegadb/plaintext_query_engine/MemoryBudget.h>
 #include <hegadb/plaintext_query_engine/Plan.h>
 #include <hegadb/plaintext_query_engine/RequestContext.h>
 #include <hegadb/plaintext_query_engine/Result.h>
@@ -11,6 +15,7 @@
 #include <hegadb/plaintext_query_engine/service/ScopedTimer.h>
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,10 +63,31 @@ std::size_t countRows(EngineRequest const& request)
     return rows;
 }
 
+// The service's own timeout or the client's, whichever ends first.
+Deadline deadlineOf(EngineRequest const& request, Limits const& limits, RequestContext const& context)
+{
+    Deadline const deadline = Deadline::after(context.start, limits.queryTimeout);
+    if (!request.timeout.has_value()) {
+        return deadline;
+    }
+    return Deadline::sooner(deadline, Deadline::after(context.start, request.timeout.value()));
+}
+
+Status checkResultLimits(ResultCounts const& sent, std::size_t bytesSent, Table const& next, Limits const& limits)
+{
+    if (sent.rows + next.rowCount() > limits.maxResultRows) {
+        return Status::resourceExhausted("the result has more than " + std::to_string(limits.maxResultRows) + " rows");
+    }
+    if (bytesSent + estimatedBytes(next) > limits.maxResultBytes) {
+        return Status::resourceExhausted("the result has more than " + std::to_string(limits.maxResultBytes) + " bytes");
+    }
+    return Status();
+}
+
 // Logs exactly one of finished, failed or cancelled, unless it throws. sent
 // belongs to the caller, who still needs the counts after an exception.
 void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits const& limits,
-    RequestContext const& context, ResultCounts& sent)
+    EngineResources& resources, RequestContext const& context, ResultCounts& sent)
 {
     auto const fail = [&](Status const& status) {
         // Write first: if it throws, the caller logs the failure instead.
@@ -69,6 +95,18 @@ void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits
         write(closingBatch(request.requestId, status));
         logFailed(context, status.code(), sent);
     };
+
+    // Held until this function returns, in whatever way.
+    Result<ConcurrencyGate::Pass> const pass = resources.gate.enter();
+    if (!pass.ok()) {
+        fail(pass.status());
+        return;
+    }
+    MemoryReservation inputMemory(&resources.memory);
+    if (Status const reserved = inputMemory.grow(inputBytes(request)); !reserved.ok()) {
+        fail(reserved);
+        return;
+    }
 
     Result<Plan> const plan = toPlan(request, limits);
     if (!plan.ok()) {
@@ -82,16 +120,25 @@ void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits
     }
     logPlanned(context);
 
+    ExecutionContext const execution { deadlineOf(request, limits, context), &resources.memory };
+    std::size_t bytesSent = 0;
     bool clientGone = false;
-    Status const status = executeStreaming(plan.value(), [&](Table const& rows) {
+    auto const send = [&](Table const& rows) {
+        PQE_RETURN_IF_ERROR(checkResultLimits(sent, bytesSent, rows, limits));
+        std::size_t const bytes = estimatedBytes(rows);
+        MemoryReservation batchMemory(&resources.memory);
+        PQE_RETURN_IF_ERROR(batchMemory.grow(bytes));
+
         if (!write(toBatch(rows, request.requestId))) {
             clientGone = true;
             return Status::internal("the client has gone"); // stops the engine
         }
         sent.rows += rows.rowCount();
         ++sent.batches;
+        bytesSent += bytes;
         return Status();
-    });
+    };
+    Status const status = executeStreaming(plan.value(), send, execution);
 
     if (clientGone) {
         logCancelled(context, sent);
@@ -116,18 +163,30 @@ void handle(EngineRequest const& request, EngineBatchWriter const& write, Limits
 
 }
 
+EngineResources::EngineResources(Limits const& limits)
+    : memory(limits.memoryBudgetBytes)
+    , gate(limits.maxConcurrentQueries)
+{
+}
+
 transport::EngineServerTransport::RequestHandler makeRequestHandler(Limits const& limits)
 {
-    // Copies limits: the handler outlives this call. Nothing it holds ever
-    // changes, which is what makes it thread-safe.
-    return [limits](EngineRequest const& request, EngineBatchWriter const& write) {
+    return makeRequestHandler(limits, std::make_shared<EngineResources>(limits));
+}
+
+transport::EngineServerTransport::RequestHandler makeRequestHandler(
+    Limits const& limits, std::shared_ptr<EngineResources> resources)
+{
+    // The handler outlives this call, so it copies limits and shares ownership
+    // of resources, the only thing its threads change. That is thread-safe.
+    return [limits, resources = std::move(resources)](EngineRequest const& request, EngineBatchWriter const& write) {
         RequestContext const context = makeRequestContext(request.requestId, request.tables.size());
         ScopedTimer const timer(context); // first, so it logs last
         logReceived(context, countRows(request));
 
         ResultCounts sent;
         try {
-            handle(request, write, limits, context, sent);
+            handle(request, write, limits, *resources, context, sent);
         } catch (...) {
             // No text: an exception's message may contain anything.
             logFailed(context, StatusCode::Internal, sent);

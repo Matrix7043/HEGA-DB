@@ -24,18 +24,18 @@ Status stream(Operator& op, BatchSink const& sink)
 
 }
 
-Result<Table> execute(Plan const& plan)
+Result<Table> execute(Plan const& plan, ExecutionContext const& context)
 {
-    PQE_ASSIGN_OR_RETURN(auto op, buildOperatorTree(plan));
+    PQE_ASSIGN_OR_RETURN(auto op, buildOperatorTree(plan, context));
     return execute(*op);
 }
 
-Status executeStreaming(Plan const& plan, BatchSink sink)
+Status executeStreaming(Plan const& plan, BatchSink sink, ExecutionContext const& context)
 {
     if (sink == nullptr)
         return Status::invalidArgument("sink cannot be empty/nullptr");
 
-    PQE_ASSIGN_OR_RETURN(auto op, buildOperatorTree(plan));
+    PQE_ASSIGN_OR_RETURN(auto op, buildOperatorTree(plan, context));
     Status result = stream(*op, sink);
     op->close();
     return result;

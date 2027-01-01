@@ -70,15 +70,17 @@ Status filterMask(Mask const& mask, Batch& batch)
 }
 
 }
-FilterOperator::FilterOperator(std::unique_ptr<Operator> child, Expr predicate)
+FilterOperator::FilterOperator(std::unique_ptr<Operator> child, Expr predicate, ExecutionContext const& context)
     : child_(std::move(child))
     , filter_(std::move(predicate))
+    , context_(context)
 {
 }
 
-FilterOperator::FilterOperator(std::unique_ptr<Operator> child, Mask mask)
+FilterOperator::FilterOperator(std::unique_ptr<Operator> child, Mask mask, ExecutionContext const& context)
     : child_(std::move(child))
     , filter_(std::move(mask))
+    , context_(context)
 {
 }
 
@@ -98,6 +100,7 @@ Result<std::optional<Batch>> FilterOperator::next()
 {
     if (!isOpen_)
         return Status::invalidArgument("cannot access method 'next()', try calling 'open()' first");
+    PQE_RETURN_IF_ERROR(context_.deadline.check());
 
     while (true) {
         PQE_ASSIGN_OR_RETURN(auto next, child_->next());
