@@ -2,6 +2,7 @@
 #define PLAINTEXT_QUERY_ENGINE_SCAN_OPERATOR_H
 
 #include "hegadb/plaintext_query_engine/Batch.h"
+#include "hegadb/plaintext_query_engine/ExecutionContext.h"
 #include "hegadb/plaintext_query_engine/Operator.h"
 #include "hegadb/plaintext_query_engine/Result.h"
 #include "hegadb/plaintext_query_engine/Schema.h"
@@ -14,8 +15,8 @@ namespace hegadb::plaintext {
 
 class ScanOperator : public Operator {
 public:
-    ScanOperator(Table const& table, std::size_t batchSize);
-    ScanOperator(Table&&, std::size_t batchSize) = delete;
+    ScanOperator(Table const& table, std::size_t batchSize, ExecutionContext const& context = { });
+    ScanOperator(Table&&, std::size_t batchSize, ExecutionContext const& context = { }) = delete;
     Status open() override;
     Result<std::optional<Batch>> next() override;
     void close() override;
@@ -24,6 +25,7 @@ public:
 private:
     Table const& table_;
     std::size_t batchSize_;
+    ExecutionContext context_;
     std::size_t scanOffset_ { 0 };
     bool isOpen_ { false };
 };

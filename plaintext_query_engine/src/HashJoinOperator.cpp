@@ -29,25 +29,49 @@ Result<DataType> validateColumn(JoinInput const& joinInput)
     return schema.column(KeyColIdx.value()).type;
 }
 
-// Reads every batch of an operator that is already open into one table.
-Result<Table> run(Operator& root)
+// Asking the clock for every row would cost more than building a short row.
+constexpr std::size_t kRowsPerDeadlineCheck = 1024;
+
+}
+
+HashJoinOperator::HashJoinOperator(JoinInput build, JoinInput probe, ExecutionContext const& context)
+    : build_(std::move(build))
+    , probe_(std::move(probe))
+    , context_(context)
+    , buildMemory_(context.budget)
+    , outputMemory_(context.budget)
 {
-    Table result("result", root.outputSchema());
+}
+
+// Drains the build child, which is already open, into buildTable_.
+Status HashJoinOperator::readBuildSide()
+{
+    buildTable_ = Table("join", build_.child->outputSchema());
     while (true) {
-        PQE_ASSIGN_OR_RETURN(auto batch, root.next());
+        PQE_ASSIGN_OR_RETURN(auto batch, build_.child->next());
         if (!batch.has_value())
-            return result;
+            return Status();
+        PQE_RETURN_IF_ERROR(buildMemory_.grow(estimatedBytes(batch->rows)));
         for (std::size_t r = 0; r < batch->rows.rowCount(); r++)
-            PQE_RETURN_IF_ERROR(result.appendRow(batch->rows.row(r)));
+            PQE_RETURN_IF_ERROR(buildTable_.appendRow(batch->rows.row(r)));
     }
 }
 
+void HashJoinOperator::releaseBuildSide()
+{
+    buildTable_ = Table("join", Schema());
+    hashTable_.clear();
+    buildMemory_.release();
 }
 
-HashJoinOperator::HashJoinOperator(JoinInput build, JoinInput probe)
-    : build_(std::move(build))
-    , probe_(std::move(probe))
+// One probe batch can match far more rows than it has, so time and memory are
+// checked per output row, not per batch. Reserves first, then allocates.
+Status HashJoinOperator::appendOutputRow(Table& result, Row const& row)
 {
+    if (result.rowCount() % kRowsPerDeadlineCheck == 0)
+        PQE_RETURN_IF_ERROR(context_.deadline.check());
+    PQE_RETURN_IF_ERROR(outputMemory_.grow(estimatedBytes(row)));
+    return result.appendRow(row);
 }
 
 Status HashJoinOperator::buildHashTable()
@@ -110,8 +134,7 @@ Status HashJoinOperator::open()
     if (Status status = prepare(); !status.ok()) {
         build_.child->close();
         probe_.child->close();
-        buildTable_ = Table("join", Schema());
-        hashTable_.clear();
+        releaseBuildSide();
         return status;
     }
 
@@ -130,7 +153,7 @@ Status HashJoinOperator::prepare()
     if (buildKeyColType != probeKeyColType || buildKeyColType == DataType::Float)
         return Status::typeMismatch("join key must have the same type and must not be of type 'Float' in HashJoinOperator");
 
-    PQE_ASSIGN_OR_RETURN(buildTable_, run(*build_.child)); // drain
+    PQE_RETURN_IF_ERROR(readBuildSide());
     return buildHashTable();
 }
 
@@ -139,6 +162,8 @@ Result<std::optional<Batch>> HashJoinOperator::next()
     if (!isOpen_)
         return Status::invalidArgument("cannot call method 'next()' in HashJoinOperator, try calling 'open()' first");
 
+    PQE_RETURN_IF_ERROR(context_.deadline.check());
+    outputMemory_.release();
     Table result { "join", schema_ };
 
     while (true) {
@@ -173,7 +198,7 @@ Result<std::optional<Batch>> HashJoinOperator::next()
                 row.insert(row.end(),
                     probeRow.begin(),
                     probeRow.end());
-                PQE_RETURN_IF_ERROR(result.appendRow(row));
+                PQE_RETURN_IF_ERROR(appendOutputRow(result, row));
             }
         }
 
@@ -199,8 +224,8 @@ void HashJoinOperator::close()
         return;
     build_.child->close();
     probe_.child->close();
-    buildTable_ = Table("join", Schema());
-    hashTable_.clear();
+    releaseBuildSide();
+    outputMemory_.release();
     joinRowsOffset_ = 0;
     isOpen_ = false;
 }
