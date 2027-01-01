@@ -1,6 +1,8 @@
 #include "hegadb/transport/grpc/GrpcEngineServer.h"
 #include "hegadb/transport/grpc/EngineTransportLimits.h"
 
+#include <grpcpp/health_check_service_interface.h>
+
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -34,6 +36,10 @@ void GrpcEngineServer::start()
         throw std::runtime_error("the engine server was already started");
     }
 
+    // gRPC's own grpc.health.v1.Health service. Applies to servers built
+    // after this call.
+    ::grpc::EnableDefaultHealthCheckService(true);
+
     int port = 0;
     ::grpc::ServerBuilder builder;
     builder.AddListeningPort(address_, ::grpc::InsecureServerCredentials(), &port);
@@ -50,6 +56,9 @@ void GrpcEngineServer::start()
     if (!server || port == 0) {
         throw std::runtime_error("the engine server can't listen on '" + address_ + "'");
     }
+
+    // The server as a whole ("") already reports serving; this adds our service.
+    server->GetHealthCheckService()->SetServingStatus(PlaintextQueryEngine::service_full_name(), true);
 
     server_ = std::move(server);
     address_ = address_.substr(0, address_.rfind(':') + 1) + std::to_string(port);
