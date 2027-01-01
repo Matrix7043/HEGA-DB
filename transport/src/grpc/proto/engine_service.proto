@@ -7,4 +7,13 @@ import "engine.proto";
 service PlaintextQueryEngine {
   rpc Execute(hegadb.protocol.engine.EngineRequest)
     returns (stream hegadb.protocol.engine.EngineResultBatch);
+
+  // For operators: counters and timings, never anything from a query.
+  rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
+}
+
+message GetMetricsRequest {}
+
+message GetMetricsResponse {
+  string text = 1;  // Prometheus text format
 }

@@ -1109,9 +1109,11 @@ using EngineBatchWriter = std::function<bool(EngineResultBatch const&)>;
 class EngineServerTransport {
 public:
     using RequestHandler = std::function<void(EngineRequest const&, EngineBatchWriter)>;
+    using MetricsProvider = std::function<std::string()>;            // step 13
 
     virtual ~EngineServerTransport() = default;
     virtual void setRequestHandler(RequestHandler handler) = 0;
+    virtual void setMetricsProvider(MetricsProvider provider) = 0;   // step 13
     virtual void start() = 0;
     virtual void wait() = 0;
     virtual void shutdown() = 0;
@@ -1125,6 +1127,7 @@ public:
 
     virtual ~EngineClientTransport() = default;
     virtual EngineStatus executeStream(EngineRequest const& request, BatchCallback callback) = 0;
+    virtual std::string metrics() = 0;                               // step 13
 };
 
 // EngineServerTransportFactory.h / EngineClientTransportFactory.h
@@ -1511,6 +1514,7 @@ struct EngineResources {
     explicit EngineResources(Limits const& limits);
     MemoryBudget memory;
     ConcurrencyGate gate;
+    Metrics metrics;            // step 13
 };
 ```
 
@@ -1532,3 +1536,93 @@ call to `executeStream` on. Empty means no limit of its own.
   counted from the moment the handler starts.
 - When the client's time is up, `executeStream` returns `DeadlineExceeded`
   and doesn't throw. The callback may then not have seen a closing batch.
+
+### Monitoring
+
+*(Step 13.)* Operators see the service in two ways: numbers (`GetMetrics`) and
+"are you there?" (the health check). Both answer even when every place in the
+concurrency gate is taken, and neither counts as a query.
+
+#### Metrics
+
+```cpp
+// include/hegadb/plaintext_query_engine/Metrics.h, engine core
+class Metrics {                           // neither copyable nor movable
+public:
+    void recordQuery(std::size_t rowsIn) noexcept;
+    void recordBatch(std::size_t rowsOut) noexcept;
+    void recordError(StatusCode code) noexcept;
+    void recordLatency(std::chrono::nanoseconds duration) noexcept;
+    std::string render(std::size_t memoryBytesInUse) const;
+};
+```
+
+Safe to use from several threads. Everything starts at 0 and counts since the
+service started. `render` returns the
+[Prometheus text format](https://prometheus.io/docs/instrumenting/exposition_formats/):
+for each metric a `# HELP` line, a `# TYPE` line, then its samples. Every series
+is always there, also at 0.
+
+| Metric | Type | Counts |
+| --- | --- | --- |
+| `hegadb_engine_queries_total` | counter | requests received, refused ones too |
+| `hegadb_engine_errors_total{code="NotFound"}` | counter | failed requests, one series per `StatusCode` except `Ok` |
+| `hegadb_engine_rows_in_total` | counter | table rows in the requests received |
+| `hegadb_engine_rows_out_total` | counter | result rows sent |
+| `hegadb_engine_batches_sent_total` | counter | data batches sent, not closing batches |
+| `hegadb_engine_memory_bytes_in_use` | gauge | `MemoryBudget::bytesInUse()` at this moment |
+| `hegadb_engine_query_duration_seconds` | histogram | from `RequestContext::start` to the end of the request |
+
+- `recordError` ignores `Ok` and values outside the enum.
+- A request counts as at most one error. If the handler throws, that is
+  `Internal`. A client that went away is not an error, as in the log.
+- Every request is in the histogram exactly once, however it ended.
+- Bucket bounds, in seconds: `0.001`, `0.002`, `0.005`, `0.01`, `0.02`, `0.05`,
+  `0.1`, `0.2`, `0.5`, `1`, `2`, `5`, `+Inf`. Buckets are cumulative, and a
+  duration exactly on a bound belongs to it. `_count` always equals the `+Inf`
+  bucket, also while other threads are recording.
+- **Redaction:** no parameter can hold a name, an ID, a value or a message.
+
+`EngineResources` has a third member, `Metrics metrics`. The handler updates it.
+
+#### GetMetrics
+
+```proto
+// engine_service.proto
+rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
+
+message GetMetricsRequest {}
+message GetMetricsResponse { string text = 1; }
+```
+
+```cpp
+// EngineServerTransport
+using MetricsProvider = std::function<std::string()>;
+virtual void setMetricsProvider(MetricsProvider provider) = 0;
+
+// EngineClientTransport
+virtual std::string metrics() = 0;
+```
+
+- `setMetricsProvider` is called before `start`. The provider runs on several
+  threads at once.
+- Without a provider the call fails with `FAILED_PRECONDITION`. If the provider
+  throws, it fails with `INTERNAL` and the fixed text `internal error`.
+- `metrics()` throws `std::runtime_error` if the call fails.
+
+#### Health
+
+gRPC's standard service, `grpc.health.v1.Health`. After `start()` it reports
+`SERVING` for the server as a whole (the empty name) and for
+`hegadb.transport.grpc.PlaintextQueryEngine`. Any other name is `NOT_FOUND`.
+
+`main.cpp` loads the configuration before it starts the server. With a wrong
+configuration the process exits without ever listening, so a health check
+can't succeed.
+
+#### Sanitizer builds
+
+`PQE_SANITIZE` is a CMake setting: empty (the default), `address` (with
+undefined behaviour) or `thread`. Any other value stops the configuration. It
+covers the engine, its service, its transport libraries and its tests. Use a
+separate build directory for each.

@@ -3,6 +3,7 @@
 
 #include <hegadb/plaintext_query_engine/ConcurrencyGate.h>
 #include <hegadb/plaintext_query_engine/MemoryBudget.h>
+#include <hegadb/plaintext_query_engine/Metrics.h>
 #include <hegadb/plaintext_query_engine/service/Config.h>
 #include <hegadb/transport/EngineServerTransport.h>
 
@@ -16,6 +17,7 @@ struct EngineResources {
 
     MemoryBudget memory;
     ConcurrencyGate gate;
+    Metrics metrics;
 };
 
 // The function a server transport calls for every request: maps it to a Plan,

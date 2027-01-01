@@ -4,6 +4,7 @@
 #include "hegadb/transport/types/EngineTypes.h"
 
 #include <functional>
+#include <string>
 
 namespace hegadb::transport {
 
@@ -20,6 +21,10 @@ public:
     virtual EngineStatus executeStream(
         EngineRequest const& request,
         BatchCallback callback) = 0;
+
+    // The service's metrics as Prometheus text. Throws std::runtime_error if
+    // the call fails.
+    virtual std::string metrics() = 0;
 };
 
 }

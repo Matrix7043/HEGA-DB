@@ -39,6 +39,7 @@ add_executable(pqe_tests
     deadline_test.cpp
     concurrency_gate_test.cpp
     execution_limits_test.cpp
+    metrics_test.cpp
 )
 
 target_link_libraries(pqe_tests
@@ -76,6 +77,8 @@ add_executable(pqe_service_tests
     engine_service_test.cpp
     logging_test.cpp
     service_limits_test.cpp
+    service_metrics_test.cpp
+    tsan_suppressions.cpp
 )
 
 target_link_libraries(pqe_service_tests
@@ -83,6 +86,7 @@ target_link_libraries(pqe_service_tests
         hegadb_plaintext_query_engine_service
         hegadb_engine_server_transport
         hegadb_engine_client_transport
+        hegadb_grpc_stub # gRPC itself: service_metrics_test.cpp calls the health service
         hegadb_logging
         GTest::gtest_main
         hegadb_warnings
