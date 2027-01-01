@@ -22,6 +22,7 @@ add_library(hegadb_plaintext_query_engine
   src/PlanBuilder.cpp
   src/Engine.cpp
   src/RequestContext.cpp
+  src/Deadline.cpp
 )
 
 # hegadb_warnings (top-level CMakeLists.txt) gives -Wall -Wextra -Wpedantic.
