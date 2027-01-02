@@ -146,7 +146,7 @@ execution::DecryptedResult run_query(
     // ── Determine projected columns (for decryption) ───────────
     std::vector<std::string>     col_names;
     std::vector<types::DataType> col_types;
-    auto* tschema = ctx.catalog->findTable(select_stmt->from()->name());
+    auto const tschema = ctx.catalog->findTable(select_stmt->from()->name());
 
     bool wildcard = false;
     for (auto const& p : select_stmt->projections())

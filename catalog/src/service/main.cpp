@@ -35,7 +35,7 @@ int main()
                 std::string const& table_name)
                 -> std::optional<
                     hegadb::transport::CatalogTable> {
-                auto const* table = catalog_service.getTable(table_name);
+                auto const table = catalog_service.getTable(table_name);
 
                 if (table == nullptr) {
                     return std::nullopt;
@@ -48,7 +48,7 @@ int main()
         grpc_service->setGetCatalogHandler(
             [&catalog_service] {
                 return hegadb::catalog::CatalogAdapter::
-                    toTransport(catalog_service.getCatalog());
+                    toTransport(*catalog_service.snapshot());
             });
 
         grpc_service->setCreateTableHandler(

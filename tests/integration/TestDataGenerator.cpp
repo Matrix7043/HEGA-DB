@@ -98,7 +98,7 @@ void TestDataGenerator::generateStudentsTable(
     );
 
     // Replace the catalog contents by reconstructing it
-    *catalog = catalog::InMemoryCatalog(snapshot);
+    catalog->replaceSnapshot(snapshot);
 
     std::cout << "[SETUP]   ✓ Added schema to catalog\n";
 }

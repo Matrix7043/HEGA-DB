@@ -4,8 +4,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <deque>
-#include <vector>
 
 #include "hegadb/catalog/Catalog.h"
 
@@ -17,7 +15,7 @@ public:
 
     SchemaVersion version() const override;
 
-    TableSchema const* findTable(std::string const& name) const override;
+    TableSchemaPtr findTable(std::string const& name) const override;
 
     void replaceSnapshot(std::shared_ptr<CatalogSnapshot const> snapshot);
 
@@ -26,10 +24,14 @@ public:
     void applyTableDropped(SchemaVersion version, std::string const& name);
 
 private:
+    std::shared_ptr<CatalogSnapshot const> current() const;
+
+    // Publishes a changed copy of the tables, ignoring versions already applied.
+    template<typename Change>
+    void applyChange(SchemaVersion version, Change change);
+
     mutable std::mutex mutex_;
     std::shared_ptr<CatalogSnapshot const> snapshot_;
-    std::deque<std::shared_ptr<CatalogSnapshot const>> retired_;
-    void getit(std::shared_ptr<CatalogSnapshot const> snapshot);
 };
 
 } // namespace hegadb

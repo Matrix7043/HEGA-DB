@@ -148,7 +148,7 @@ int main() {
     std::vector<std::string>     col_names;
     std::vector<types::DataType> col_types;
 
-    auto* table_schema = catalog->findTable(select_stmt->from()->name());
+    auto const table_schema = catalog->findTable(select_stmt->from()->name());
     if (!table_schema) {
         std::cerr << "  FAIL Table schema not found\n";
         return 1;

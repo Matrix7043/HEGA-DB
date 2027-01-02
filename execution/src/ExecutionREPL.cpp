@@ -183,7 +183,7 @@ void ExecutionREPL::handleLoadCommand(std::string const& args) {
     std::cout << "Loading data from " << csv_path << " into table " << table_name << "...\n";
 
     // Find table schema
-    auto* schema = executor_->getCatalog().findTable(table_name);
+    auto const schema = executor_->getCatalog().findTable(table_name);
     if (!schema) {
         std::cout << "Error: Table '" << table_name << "' not found in catalog.\n";
         std::cout << "Create the schema first or use a different table name.\n";
@@ -213,7 +213,7 @@ void ExecutionREPL::handleSchemaCommand(std::string const& args) {
         return;
     }
 
-    auto* schema = executor_->getCatalog().findTable(table_name);
+    auto const schema = executor_->getCatalog().findTable(table_name);
     if (!schema) {
         std::cout << "Table not found: " << table_name << "\n";
         return;

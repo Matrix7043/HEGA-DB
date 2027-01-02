@@ -2,8 +2,6 @@
 
 #include <stdexcept>
 #include <utility>
-//rem
-#include <vector>
 
 namespace hegadb::catalog {
 
@@ -18,14 +16,11 @@ InMemoryCatalog::InMemoryCatalog(
     }
 }
 
-SchemaVersion InMemoryCatalog::version() const { 
-    std::lock_guard<std::mutex> lock(mutex_);
-    return snapshot_->version(); }
+SchemaVersion InMemoryCatalog::version() const { return current()->version(); }
 
-TableSchema const* InMemoryCatalog::findTable(std::string const& name) const
+TableSchemaPtr InMemoryCatalog::findTable(std::string const& name) const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return snapshot_->findTable(name);
+    return shareTable(current(), name);
 }
 
 void InMemoryCatalog::replaceSnapshot(std::shared_ptr<CatalogSnapshot const> snapshot)
@@ -36,30 +31,33 @@ void InMemoryCatalog::replaceSnapshot(std::shared_ptr<CatalogSnapshot const> sna
 
 void InMemoryCatalog::applyTableCreated(SchemaVersion version, TableSchema table)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (version <= snapshot_->version()) return;
-
-    auto tables = snapshot_->tables();
-    auto name = table.name();
-    tables.insert_or_assign(std::move(name), std::move(table));
-    getit(std::make_shared<CatalogSnapshot const>(version, std::move(tables)));
+    applyChange(version, [&table](auto& tables) {
+        auto name = table.name();
+        tables.insert_or_assign(std::move(name), std::move(table));
+    });
 }
 
 void InMemoryCatalog::applyTableDropped(SchemaVersion version, std::string const& name)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (version <= snapshot_->version()) return;
-
-    auto tables = snapshot_->tables();
-    tables.erase(name);
-    getit(std::make_shared<CatalogSnapshot const>(version, std::move(tables)));
+    applyChange(version, [&name](auto& tables) { tables.erase(name); });
 }
 
-void InMemoryCatalog::getit(std::shared_ptr<CatalogSnapshot const> snapshot)
+std::shared_ptr<CatalogSnapshot const> InMemoryCatalog::current() const
 {
-    retired_.push_back(std::move(snapshot_));
-    if (retired_.size() > 8) retired_.pop_front();
-    snapshot_ = std::move(snapshot);
+    std::lock_guard<std::mutex> lock(mutex_);
+    return snapshot_;
+}
+
+template<typename Change>
+void InMemoryCatalog::applyChange(SchemaVersion version, Change change)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (version <= snapshot_->version())
+        return;
+
+    auto tables = snapshot_->tables();
+    change(tables);
+    snapshot_ = std::make_shared<CatalogSnapshot const>(version, std::move(tables));
 }
 
 } // namespace hegadb

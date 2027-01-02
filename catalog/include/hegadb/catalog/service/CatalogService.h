@@ -25,9 +25,12 @@ public:
 
     SchemaVersion getCatalogVersion() const;
 
-    TableSchema const* getTable(std::string const& table_name) const;
+    TableSchemaPtr getTable(std::string const& table_name) const;
 
     CatalogSnapshot const& getCatalog() const;
+
+    // Owning view of the catalog, safe to read while tables change.
+    std::shared_ptr<CatalogSnapshot const> snapshot() const;
 
     CatalogManager const& catalog() const;
 

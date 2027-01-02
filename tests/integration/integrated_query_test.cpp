@@ -254,7 +254,7 @@ private:
 
                 // Determine columns
                 std::string table_name = select_stmt->from()->name();
-                auto* table_schema = catalog_->findTable(table_name);
+                auto const table_schema = catalog_->findTable(table_name);
 
                 std::vector<std::string> column_names;
                 std::vector<types::DataType> column_types;

@@ -59,7 +59,7 @@ int main()
     // Existing table lookup
     // ============================================================
 
-    auto const* table = manager.findTable("STUDENTS");
+    auto const table = manager.findTable("STUDENTS");
 
     assert(table != nullptr);
     assert(table->name() == "STUDENTS");
@@ -101,7 +101,7 @@ int main()
     // Missing table
     // ============================================================
 
-    auto const* missingTable = manager.findTable("DOES_NOT_EXIST");
+    auto const missingTable = manager.findTable("DOES_NOT_EXIST");
 
     assert(missingTable == nullptr);
 
@@ -124,7 +124,7 @@ int main()
     assert(manager.version() == 2);
 
     // New table should exist.
-    auto const* courseTable = manager.findTable("COURSES");
+    auto const courseTable = manager.findTable("COURSES");
 
     assert(courseTable != nullptr);
     assert(courseTable->name() == "COURSES");
@@ -158,7 +158,7 @@ int main()
     assert(manager.version() == 2);
 
     // Original table must remain intact.
-    auto const* studentsTable = manager.findTable("STUDENTS");
+    auto const studentsTable = manager.findTable("STUDENTS");
 
     assert(studentsTable != nullptr);
     assert(studentsTable->findColumn("NAME") != nullptr);

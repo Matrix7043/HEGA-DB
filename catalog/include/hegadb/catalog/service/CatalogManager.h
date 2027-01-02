@@ -2,6 +2,7 @@
 #define CATALOG_MANAGER_H
 
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "hegadb/catalog/Catalog.h"
@@ -17,7 +18,7 @@ public:
 
     SchemaVersion version() const override;
 
-    TableSchema const* findTable(std::string const& name) const override;
+    TableSchemaPtr findTable(std::string const& name) const override;
 
     SchemaVersion createTable(TableSchema table);
 
@@ -28,6 +29,10 @@ public:
     std::shared_ptr<CatalogSnapshot const> snapshotPtr() const;
 
 private:
+    // Publishes the tables as the next version. The caller holds mutex_.
+    SchemaVersion commit(std::unordered_map<std::string, TableSchema> tables);
+
+    mutable std::mutex mutex_;
     std::shared_ptr<CatalogSnapshot const> snapshot_;
 };
 

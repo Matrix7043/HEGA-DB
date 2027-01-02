@@ -41,7 +41,7 @@ int main()
     grpc_service->setGetTableHandler(
         [&catalog_service](std::string const& table_name)
             -> std::optional<transport::CatalogTable> {
-            auto const* table = catalog_service.getTable(table_name);
+            auto const table = catalog_service.getTable(table_name);
 
             if (table == nullptr) {
                 return std::nullopt;

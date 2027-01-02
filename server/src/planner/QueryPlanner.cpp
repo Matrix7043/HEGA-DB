@@ -17,7 +17,7 @@ QueryPlanner::QueryPlanner(std::shared_ptr<catalog::Catalog const> catalog)
 execution::ExecutionPlan QueryPlanner::plan(protocol::SelectStatement const& stmt)
 {
     // Validate primary table exists
-    auto const* table = catalog_->findTable(stmt.from_table().table());
+    auto const table = catalog_->findTable(stmt.from_table().table());
     if (!table) {
         throw std::runtime_error("Table not found: " + stmt.from_table().table());
     }
@@ -31,7 +31,7 @@ execution::ExecutionPlan QueryPlanner::plan(protocol::SelectStatement const& stm
         auto const& join_spec = stmt.joins(0);
         auto const& right_table_name = join_spec.right_table().table();
 
-        auto const* right_table = catalog_->findTable(right_table_name);
+        auto const right_table = catalog_->findTable(right_table_name);
         if (!right_table) {
             throw std::runtime_error("Joined table not found: " + right_table_name);
         }

@@ -16,54 +16,43 @@ CatalogManager::CatalogManager(
     }
 }
 
-SchemaVersion CatalogManager::version() const
-{
-    return snapshot_->version();
-}
+SchemaVersion CatalogManager::version() const { return snapshotPtr()->version(); }
 
-TableSchema const* CatalogManager::findTable(std::string const& name) const
+TableSchemaPtr CatalogManager::findTable(std::string const& name) const
 {
-    return snapshot_->findTable(name);
+    return shareTable(snapshotPtr(), name);
 }
 
 SchemaVersion CatalogManager::createTable(TableSchema table)
 {
-    auto const& table_name = table.name();
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto name = table.name();
 
-    if (snapshot_->findTable(table_name) != nullptr) {
-        throw std::logic_error("Table already exists: " + table_name);
+    if (snapshot_->findTable(name) != nullptr) {
+        throw std::logic_error("Table already exists: " + name);
     }
 
     auto tables = snapshot_->tables();
-
-    tables.emplace(table_name, std::move(table));
-
-    auto new_snapshot = std::make_shared<CatalogSnapshot>(
-        snapshot_->version() + 1,
-        std::move(tables));
-
-    snapshot_ = std::move(new_snapshot);
-
-    return snapshot_->version();
+    tables.emplace(std::move(name), std::move(table));
+    return commit(std::move(tables));
 }
 
 SchemaVersion CatalogManager::dropTable(std::string const& name)
 {
-    auto const& exisiting_tables = snapshot_->findTable(name);
-    if (exisiting_tables == nullptr) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    if (snapshot_->findTable(name) == nullptr) {
         throw std::logic_error("Table does not exist: " + name);
     }
 
     auto tables = snapshot_->tables();
-
     tables.erase(name);
+    return commit(std::move(tables));
+}
 
-    auto new_snapshot = std::make_shared<CatalogSnapshot>(
-        snapshot_->version() + 1,
-        std::move(tables));
-
-    snapshot_ = std::move(new_snapshot);
-
+SchemaVersion CatalogManager::commit(std::unordered_map<std::string, TableSchema> tables)
+{
+    snapshot_ = std::make_shared<CatalogSnapshot const>(snapshot_->version() + 1, std::move(tables));
     return snapshot_->version();
 }
 
@@ -71,6 +60,7 @@ CatalogSnapshot const& CatalogManager::snapshot() const { return *snapshot_; }
 
 std::shared_ptr<CatalogSnapshot const> CatalogManager::snapshotPtr() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     return snapshot_;
 }
 

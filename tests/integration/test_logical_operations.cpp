@@ -195,7 +195,7 @@ bool runLogicalQueryTest(
     double parse_ms = std::chrono::duration<double, std::milli>(t_parse_end - t_parse_start).count();
 
     // Extract projection columns
-    auto* table_schema = harness.catalog->findTable("STUDENTS");
+    auto const table_schema = harness.catalog->findTable("STUDENTS");
     std::vector<std::string>     proj_col_names;
     std::vector<types::DataType> proj_col_types;
     for (auto const& p : select_stmt->projections()) {

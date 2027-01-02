@@ -199,7 +199,7 @@ void SemanticValidator::validate(ast::DropTableStmt const& stmt) const
 
 void SemanticValidator::validate(ast::InsertStmt const& stmt) const
 {
-    catalog::TableSchema const* table = catalog_.findTable(stmt.tableName());
+    auto const table = catalog_.findTable(stmt.tableName());
 
     if (table == nullptr) {
         throw SemanticError(SemanticErrorKind::TableNotFound,
@@ -315,7 +315,7 @@ void SemanticValidator::validate(ast::SelectStmt const& stmt) const
             "SELECT statement has no FROM table");
     }
 
-    catalog::TableSchema const* table = catalog_.findTable(from->name());
+    auto const table = catalog_.findTable(from->name());
 
     if (table == nullptr) {
         throw SemanticError(SemanticErrorKind::TableNotFound,
@@ -394,7 +394,7 @@ void SemanticValidator::validateJoin(ast::SelectStmt const& stmt,
 
     // ---- Tables ----
 
-    catalog::TableSchema const* right_table = catalog_.findTable(join->table()->name());
+    auto const right_table = catalog_.findTable(join->table()->name());
 
     if (right_table == nullptr) {
         throw SemanticError(SemanticErrorKind::TableNotFound,

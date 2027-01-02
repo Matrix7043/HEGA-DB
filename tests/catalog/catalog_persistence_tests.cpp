@@ -90,7 +90,8 @@ void logCatalog(std::string const& label, CatalogSnapshot const& catalog)
     for (auto const& name : names) {
         std::string line = "         " + name + " (";
         bool first = true;
-        for (auto const& column : catalog.findTable(name)->columns()) {
+        auto const table = catalog.findTable(name);
+        for (auto const& column : table->columns()) {
             line += (first ? "" : ", ") + column.name + " " + typeName(column.type);
             first = false;
         }
@@ -224,7 +225,7 @@ void testLifeOfOneCatalogFile()
         CHECK(service.getTable("orders") == nullptr);
         pass("restart restores exactly what was there at shutdown");
 
-        auto const* products = service.getTable("products");
+        auto const products = service.getTable("products");
         CHECK(products->findColumn("label") != nullptr);
         CHECK(products->findColumn("label")->type == DataType::String);
         CHECK(products->findColumn("label")->nullable == true);

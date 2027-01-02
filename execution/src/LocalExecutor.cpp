@@ -127,8 +127,8 @@ QueryResult LocalExecutor::execute(std::string const& sql) {
 
         // Get table schema to determine column types
         std::string table_name = select_stmt->from()->name();
-        auto* table_schema = catalog_->findTable(table_name);
-        
+        auto const table_schema = catalog_->findTable(table_name);
+
         if (!table_schema) {
             result.error_message = "Table not found: " + table_name;
             logging::error("LocalExecutor: {}", result.error_message);

@@ -94,12 +94,17 @@ CatalogSnapshot const& CatalogService::getCatalog() const
     return catalog_.snapshot();
 }
 
+std::shared_ptr<CatalogSnapshot const> CatalogService::snapshot() const
+{
+    return catalog_.snapshotPtr();
+}
+
 SchemaVersion CatalogService::getCatalogVersion() const
 {
     return catalog_.version();
 }
 
-TableSchema const* CatalogService::getTable(std::string const& table_name) const
+TableSchemaPtr CatalogService::getTable(std::string const& table_name) const
 {
     return catalog_.findTable(table_name);
 }

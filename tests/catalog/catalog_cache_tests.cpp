@@ -4,11 +4,13 @@
 #include "hegadb/transport/types/CatalogTypes.h"
 
 #include <cassert>
-#include <iostream>
-#include <optional>
 #include <functional>
+#include <iostream>
+#include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
+#include <unordered_map>
 
 namespace{
 
@@ -167,6 +169,37 @@ void testSecondRefreshNotNeeded()
     std::cout << "[PASS] Second refresh not needed\n";
 }
 
+// Run under AddressSanitizer: a held table must outlive the snapshot it came from.
+void testHeldTableSurvivesSnapshotChanges()
+{
+    using hegadb::catalog::CatalogSnapshot;
+    using hegadb::catalog::InMemoryCatalog;
+    using hegadb::catalog::TableSchema;
+
+    auto makeSnapshot = [](std::uint64_t version) {
+        std::unordered_map<std::string, TableSchema> tables;
+        tables.emplace("users", TableSchema("users", { }));
+        return std::make_shared<CatalogSnapshot const>(version, std::move(tables));
+    };
+
+    InMemoryCatalog catalog(makeSnapshot(1));
+
+    auto const replaced = catalog.findTable("users");
+    catalog.replaceSnapshot(makeSnapshot(2));
+    assert(replaced->name() == "users");
+
+    // More changes than the old retire list of 8 could hold.
+    auto const dropped = catalog.findTable("users");
+    catalog.applyTableDropped(3, "users");
+    for (std::uint64_t version = 4; version < 20; ++version) {
+        catalog.applyTableCreated(version, TableSchema("orders", { }));
+    }
+    assert(dropped->name() == "users");
+    assert(catalog.findTable("users") == nullptr);
+
+    std::cout << "[PASS] Held table survives snapshot changes\n";
+}
+
 }//namespace
 
 int main()
@@ -175,7 +208,7 @@ int main()
     testNoRefreshWhenVersionMatches();
     testRefreshWhenVersionChanges();
     testSecondRefreshNotNeeded();
-    
+    testHeldTableSurvivesSnapshotChanges();
 
     std::cout
         << "\nAll catalog cache tests passed.\n";

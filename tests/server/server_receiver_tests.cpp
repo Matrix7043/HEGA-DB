@@ -108,7 +108,7 @@ std::shared_ptr<hegadb::server::ExecuteQueryReceiver> createTestReceiver()
             std::string const& table_name) override
         {
             // Look up the table in catalog to get column names
-            auto* table_schema = catalog_->findTable(table_name);
+            auto const table_schema = catalog_->findTable(table_name);
             if (!table_schema) {
                 throw std::runtime_error("Table not found in catalog: " + table_name);
             }

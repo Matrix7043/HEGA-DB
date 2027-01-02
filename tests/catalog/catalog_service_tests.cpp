@@ -29,7 +29,7 @@ void testUsersTable()
 {
     CatalogService service;
 
-    auto const* users = service.getTable("users");
+    auto const users = service.getTable("users");
 
     assert(users != nullptr);
     assert(users->name() == "users");
@@ -60,7 +60,7 @@ void testOrdersTable()
 {
     CatalogService service;
 
-    auto const* orders = service.getTable("orders");
+    auto const orders = service.getTable("orders");
 
     assert(orders != nullptr);
     assert(orders->name() == "orders");
@@ -91,7 +91,7 @@ void testMissingTable()
 {
     CatalogService service;
 
-    auto const* table = service.getTable("does_not_exist");
+    auto const table = service.getTable("does_not_exist");
 
     assert(table == nullptr);
 
@@ -145,7 +145,7 @@ void testCreateTable()
     assert(version == 2);
     assert(service.getCatalogVersion() == 2);
 
-    auto const* table = service.getTable("mutation_test");
+    auto const table = service.getTable("mutation_test");
 
     assert(table != nullptr);
     assert(table->name() == "mutation_test");
