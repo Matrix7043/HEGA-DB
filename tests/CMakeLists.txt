@@ -289,6 +289,68 @@ add_test(
     COMMAND catalog_service_integration_tests
 )
 
+add_executable(catalog_event_hub_tests
+    catalog/catalog_event_hub_tests.cpp
+)
+
+target_link_libraries(catalog_event_hub_tests
+    PRIVATE
+        hegadb_catalog_service
+)
+
+add_test(
+    NAME catalog_event_hub_tests
+    COMMAND catalog_event_hub_tests
+)
+
+add_executable(catalog_subscription_tests
+    catalog/catalog_subscription_tests.cpp
+)
+
+target_link_libraries(catalog_subscription_tests
+    PRIVATE
+        hegadb_catalog_client
+)
+
+add_test(
+    NAME catalog_subscription_tests
+    COMMAND catalog_subscription_tests
+)
+
+add_executable(catalog_pubsub_grpc_tests
+    catalog/catalog_pubsub_grpc_tests.cpp
+)
+
+target_link_libraries(catalog_pubsub_grpc_tests
+    PRIVATE
+        hegadb_catalog_service
+        hegadb_catalog_client
+)
+
+add_test(
+    NAME catalog_pubsub_grpc_tests
+    COMMAND catalog_pubsub_grpc_tests
+)
+
+set_tests_properties(catalog_pubsub_grpc_tests PROPERTIES
+    ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan-grpc.supp"
+)
+
+add_executable(catalog_concurrency_tests
+    catalog/catalog_concurrency_tests.cpp
+)
+
+target_link_libraries(catalog_concurrency_tests
+    PRIVATE
+        hegadb_catalog_service
+        hegadb_catalog_client
+)
+
+add_test(
+    NAME catalog_concurrency_tests
+    COMMAND catalog_concurrency_tests
+)
+
 # ============================================================
 # Protocol Tests
 # ============================================================

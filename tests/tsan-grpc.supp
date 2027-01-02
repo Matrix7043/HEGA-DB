@@ -1,0 +1,8 @@
+# Only for catalog_pubsub_grpc_tests, when gRPC itself is not built with
+# -fsanitize=thread: TSan cannot see its internal locking and reports false races.
+# These also hide reports whose stack passes through gRPC.
+race:libgrpc.so
+race:libgrpc++.so
+race:libgpr.so
+race:libupb.so
+race:libabsl

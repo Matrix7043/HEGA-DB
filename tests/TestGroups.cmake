@@ -168,6 +168,10 @@ hegadb_test_group(catalog
     catalog_cache_tests
     catalog_service_tests
     catalog_service_integration_tests
+    catalog_event_hub_tests
+    catalog_subscription_tests
+    catalog_pubsub_grpc_tests
+    catalog_concurrency_tests
 )
 
 hegadb_test_group(protocol
