@@ -1,5 +1,6 @@
 #include "hegadb/catalog/CatalogAdapter.h"
 #include "hegadb/catalog/service/CatalogService.h"
+#include "hegadb/catalog/service/SampleTables.h"
 
 #include "hegadb/transport/CatalogClientTransportFactory.h"
 #include "hegadb/transport/CatalogMutationClientTransportFactory.h"
@@ -25,7 +26,7 @@ int main()
     // 1. Create the catalog domain service.
     // --------------------------------------------------------
 
-    catalog::service::CatalogService catalog_service;
+    catalog::service::CatalogService catalog_service { nullptr, hegadb::catalog::service::sampleTables() };
 
     // --------------------------------------------------------
     // 2. Configure the gRPC service handlers.

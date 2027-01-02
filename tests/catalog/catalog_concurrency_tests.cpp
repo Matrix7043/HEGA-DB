@@ -4,6 +4,7 @@
 #include "support/QueriesDuringUpdates.h"
 
 #include "hegadb/catalog/service/CatalogEventHub.h"
+#include "hegadb/catalog/service/SampleTables.h"
 
 #include <memory>
 
@@ -16,7 +17,7 @@ int main()
 {
     // A tiny log, so a slow subscriber also takes the full snapshot path.
     auto hub = std::make_shared<CatalogEventHub>(2);
-    CatalogService service(hub);
+    CatalogService service(hub, hegadb::catalog::service::sampleTables());
     InProcessCatalogClient client(service, *hub);
     CatalogCache cache(client);
     cache.initialize();

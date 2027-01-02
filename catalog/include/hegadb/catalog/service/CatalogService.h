@@ -10,18 +10,25 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <unordered_map>
 
 namespace hegadb::catalog::service {
+
+// Tables a new catalog starts with. Ignored when a database already exists.
+using InitialTables = std::unordered_map<std::string, TableSchema>;
 
 class CatalogService {
 
 public:
     // publisher is optional: without one, no events are emitted.
-    explicit CatalogService(std::shared_ptr<CatalogPublisher> publisher = nullptr);
+    explicit CatalogService(
+        std::shared_ptr<CatalogPublisher> publisher = nullptr, InitialTables initial_tables = { });
 
     explicit CatalogService(
         std::filesystem::path db_path,
-        std::shared_ptr<CatalogPublisher> publisher = nullptr);
+        std::shared_ptr<CatalogPublisher> publisher = nullptr,
+        InitialTables initial_tables = { });
 
     SchemaVersion getCatalogVersion() const;
 

@@ -1,26 +1,88 @@
 #include "hegadb/catalog/CatalogAdapter.h"
-#include "hegadb/catalog/service/CatalogService.h"
-#include "hegadb/catalog/service/CatalogEventHub.h"
 #include "hegadb/catalog/SubscribeHandler.h"
+#include "hegadb/catalog/service/CatalogEventHub.h"
+#include "hegadb/catalog/service/CatalogService.h"
+#include "hegadb/catalog/service/SampleTables.h"
+#include "hegadb/catalog/service/SchemaComparison.h"
 
 #include "hegadb/transport/CatalogServerTransport.h"
 #include "hegadb/transport/CatalogServerTransportFactory.h"
 #include "hegadb/transport/grpc/CatalogServiceImpl.h"
 #include "hegadb/transport/types/CatalogTypes.h"
 
+#include <chrono>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
-#include <chrono>
 #include <variant>
 
-int main()
+namespace {
+
+struct Options {
+    bool sample_tables = false;
+    std::filesystem::path manifest_directory;
+};
+
+std::filesystem::path defaultManifestDirectory()
+{
+    char const* home = std::getenv("HOME");
+    return std::filesystem::path(home ? home : ".") / ".hegadb" / "catalog";
+}
+
+Options parseOptions(int argc, char** argv)
+{
+    Options options { .manifest_directory = defaultManifestDirectory() };
+
+    for (int i = 1; i < argc; ++i) {
+        std::string const argument = argv[i];
+        if (argument == "--sample-tables") {
+            options.sample_tables = true;
+        } else if (argument == "--manifests" && i + 1 < argc) {
+            options.manifest_directory = argv[++i];
+        } else {
+            throw std::invalid_argument("usage: [--sample-tables] [--manifests <directory>]");
+        }
+    }
+    return options;
+}
+
+// Only reports. Repair is manual: see catalog/README.md.
+void reportStorageMismatches(
+    hegadb::catalog::CatalogSnapshot const& catalog, std::filesystem::path const& directory)
+{
+    try {
+        auto const storage = hegadb::catalog::service::readStorageSchema(directory);
+        auto const mismatches = hegadb::catalog::service::findMismatches(catalog, storage);
+
+        std::cout << "Storage check against " << directory << ": " << mismatches.size()
+                  << " mismatch(es)\n";
+        for (auto const& mismatch : mismatches) {
+            std::cerr << "WARNING: " << mismatch << '\n';
+        }
+        if (!mismatches.empty()) {
+            std::cerr << "To repair, see catalog/README.md\n";
+        }
+    } catch (std::exception const& ex) {
+        std::cerr << "WARNING: storage check failed: " << ex.what() << '\n';
+    }
+}
+
+}
+
+int main(int argc, char** argv)
 {
     try {
         auto hub = std::make_shared<hegadb::catalog::service::CatalogEventHub>();
-        hegadb::catalog::service::CatalogService catalog_service("data/catalog.db", hub);
+        auto const options = parseOptions(argc, argv);
+        hegadb::catalog::service::CatalogService catalog_service("data/catalog.db", hub,
+            options.sample_tables ? hegadb::catalog::service::sampleTables()
+                                  : hegadb::catalog::service::InitialTables { });
+        reportStorageMismatches(*catalog_service.snapshot(), options.manifest_directory);
 
         auto grpc_service = std::make_shared<
             hegadb::transport::grpc::CatalogServiceImpl>();

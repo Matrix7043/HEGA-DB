@@ -9,62 +9,18 @@ namespace hegadb::catalog::service {
 
 namespace {
 
-std::shared_ptr<CatalogSnapshot const> createInitialCatalog()
+std::shared_ptr<CatalogSnapshot const> createInitialCatalog(InitialTables tables)
 {
-    using hegadb::types::DataType;
-
-    TableSchema users(
-        "users",
-        { ColumnSchema {
-              .name = "id",
-              .type = DataType::Integer,
-              .nullable = false,
-              .ordinal = 0 },
-            ColumnSchema {
-                .name = "name",
-                .type = DataType::String,
-                .nullable = false,
-                .ordinal = 1 },
-            ColumnSchema {
-                .name = "active",
-                .type = DataType::Boolean,
-                .nullable = false,
-                .ordinal = 2 } });
-
-    TableSchema orders(
-        "orders",
-        { ColumnSchema {
-              .name = "id",
-              .type = DataType::Integer,
-              .nullable = false,
-              .ordinal = 0 },
-            ColumnSchema {
-                .name = "user_id",
-                .type = DataType::Integer,
-                .nullable = false,
-                .ordinal = 1 },
-            ColumnSchema {
-                .name = "amount",
-                .type = DataType::Float,
-                .nullable = false,
-                .ordinal = 2 } });
-
-    std::unordered_map<std::string, TableSchema> tables;
-
-    tables.emplace(users.name(), std::move(users));
-    tables.emplace(orders.name(), std::move(orders));
-
-    return std::make_shared<CatalogSnapshot>(
-        1,
-        std::move(tables));
+    return std::make_shared<CatalogSnapshot const>(1, std::move(tables));
 }
 
-std::shared_ptr<CatalogSnapshot const> loadOrSeed(CatalogPersistence& persistence)
+std::shared_ptr<CatalogSnapshot const> loadOrSeed(
+    CatalogPersistence& persistence, InitialTables initial_tables)
 {
     auto snapshot = persistence.load();
 
     if (!snapshot) {
-        snapshot = createInitialCatalog();
+        snapshot = createInitialCatalog(std::move(initial_tables));
         persistence.save(*snapshot);
     }
 
@@ -74,17 +30,21 @@ std::shared_ptr<CatalogSnapshot const> loadOrSeed(CatalogPersistence& persistenc
 
 }
 
-CatalogService::CatalogService(std::shared_ptr<CatalogPublisher> publisher)
-    : catalog_(createInitialCatalog()), publisher_(std::move(publisher))
+CatalogService::CatalogService(
+    std::shared_ptr<CatalogPublisher> publisher, InitialTables initial_tables)
+    : catalog_(createInitialCatalog(std::move(initial_tables)))
+    , publisher_(std::move(publisher))
 {
     if (publisher_) publisher_->reset(catalog_.snapshotPtr());
 }
 
 CatalogService::CatalogService(
     std::filesystem::path db_path,
-    std::shared_ptr<CatalogPublisher> publisher)
+    std::shared_ptr<CatalogPublisher> publisher,
+    InitialTables initial_tables)
     : persistence_(std::make_unique<CatalogPersistence>(std::move(db_path)))
-    , catalog_(loadOrSeed(*persistence_)), publisher_(std::move(publisher))
+    , catalog_(loadOrSeed(*persistence_, std::move(initial_tables)))
+    , publisher_(std::move(publisher))
 {
     if (publisher_) publisher_->reset(catalog_.snapshotPtr());
 }

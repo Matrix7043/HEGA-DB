@@ -8,6 +8,7 @@
 #include "hegadb/catalog/ColumnSchema.h"
 #include "hegadb/catalog/TableSchema.h"
 #include "hegadb/catalog/service/CatalogService.h"
+#include "hegadb/catalog/service/SampleTables.h"
 #include "hegadb/types/DataType.h"
 
 #include <unistd.h>
@@ -183,7 +184,7 @@ void testLifeOfOneCatalogFile()
 
     std::unique_ptr<CatalogSnapshot> endOfRun1;
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         logCatalog("catalog after first start", service.getCatalog());
 
         CHECK(service.getCatalogVersion() == 1);
@@ -215,7 +216,7 @@ void testLifeOfOneCatalogFile()
     // ----- Run 2: restart -----
     scenario("Run 2: restart, the service starts from the file");
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         logCatalog("catalog loaded after restart", service.getCatalog());
 
         CHECK(sameCatalog(service.getCatalog(), *endOfRun1));
@@ -242,7 +243,7 @@ void testLifeOfOneCatalogFile()
     // ----- Run 3: second restart -----
     scenario("Run 3: second restart");
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         logCatalog("catalog loaded after second restart", service.getCatalog());
 
         CHECK(sameCatalog(service.getCatalog(), *endOfRun1));
@@ -255,11 +256,11 @@ void testLifeOfOneCatalogFile()
     // ----- Run 4: start and stop without changes -----
     scenario("Run 4: start and stop without any change");
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         CHECK(service.getCatalogVersion() == 4);
     }
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         CHECK(service.getCatalogVersion() == 4);
         CHECK(service.getTable("invoices") != nullptr);
     }
@@ -274,7 +275,7 @@ void testRejectedChangesAreNotSaved()
     auto path = freshPath("rejected");
 
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
 
         CHECK(throws([&] { service.createTable(makeTable("users")); }));
         log("creating a table that already exists was rejected");
@@ -291,7 +292,7 @@ void testRejectedChangesAreNotSaved()
         pass("the service keeps working after a rejected change");
     }
 
-    CatalogService restarted(path);
+    CatalogService restarted(path, nullptr, hegadb::catalog::service::sampleTables());
     CHECK(restarted.getCatalogVersion() == 2);
     CHECK(restarted.getTable("products") != nullptr);
     pass("restart shows only the changes that were accepted");
@@ -305,13 +306,13 @@ void testEmptyCatalogIsNotReseeded()
     auto path = freshPath("empty");
 
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         service.dropTable("users");
         service.dropTable("orders");
         logCatalog("catalog before shutdown", service.getCatalog());
     }
 
-    CatalogService restarted(path);
+    CatalogService restarted(path, nullptr, hegadb::catalog::service::sampleTables());
     logCatalog("catalog after restart", restarted.getCatalog());
 
     CHECK(restarted.getCatalogVersion() == 3);
@@ -330,7 +331,7 @@ void testConcurrentChanges()
     constexpr int kTablesPerThread = 5;
 
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
 
         std::vector<std::thread> threads;
         for (int t = 0; t < kThreads; ++t) {
@@ -353,7 +354,7 @@ void testConcurrentChanges()
         pass("concurrent changes all applied, and disk matches memory");
     }
 
-    CatalogService restarted(path);
+    CatalogService restarted(path, nullptr, hegadb::catalog::service::sampleTables());
     CHECK(restarted.getCatalogVersion() == 1 + kThreads * kTablesPerThread);
     CHECK(restarted.getTable("t3_4") != nullptr);
     pass("all concurrent changes survive a restart");
@@ -367,12 +368,12 @@ void testServiceWithoutPathWritesNothing()
 
     auto before = fs::exists("data/catalog.db");
     {
-        CatalogService service;
+        CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
         service.createTable(makeTable("products"));
         log("created products in the in-memory service");
     }
 
-    CatalogService another;
+    CatalogService another(nullptr, hegadb::catalog::service::sampleTables());
     CHECK(another.getCatalogVersion() == 1);
     CHECK(another.getTable("products") == nullptr);
     CHECK(fs::exists("data/catalog.db") == before);
@@ -393,7 +394,7 @@ void testDamagedFileIsNeverOverwritten()
     }
     log("wrote 4096 bytes of garbage to the database file");
 
-    CHECK(throws([&] { CatalogService service(path); }));
+    CHECK(throws([&] { CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables()); }));
     log("the service refused to start");
 
     std::ifstream in(path, std::ios::binary);
@@ -416,14 +417,14 @@ void testWriteFailureIsReportedAndNotSaved()
     auto path = freshPath("readonly");
 
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         service.createTable(makeTable("products"));
     }
     log("saved a catalog with products (version 2), then made the file read-only");
     fs::permissions(path, fs::perms::owner_read, fs::perm_options::replace);
 
     {
-        CatalogService service(path);
+        CatalogService service(path, nullptr, hegadb::catalog::service::sampleTables());
         CHECK(service.getCatalogVersion() == 2);
 
         CHECK(throws([&] { service.createTable(makeTable("late")); }));
@@ -432,7 +433,7 @@ void testWriteFailureIsReportedAndNotSaved()
 
     fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
 
-    CatalogService restarted(path);
+    CatalogService restarted(path, nullptr, hegadb::catalog::service::sampleTables());
     CHECK(restarted.getCatalogVersion() == 2);
     CHECK(restarted.getTable("late") == nullptr);
     pass("the change that could not be written is not on disk after a restart");

@@ -351,6 +351,20 @@ add_test(
     COMMAND catalog_concurrency_tests
 )
 
+add_executable(catalog_storage_check_tests
+    catalog/catalog_storage_check_tests.cpp
+)
+
+target_link_libraries(catalog_storage_check_tests
+    PRIVATE
+        hegadb_catalog_service
+)
+
+add_test(
+    NAME catalog_storage_check_tests
+    COMMAND catalog_storage_check_tests
+)
+
 # ============================================================
 # Protocol Tests
 # ============================================================

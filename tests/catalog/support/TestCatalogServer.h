@@ -4,6 +4,7 @@
 #include "hegadb/catalog/SubscribeHandler.h"
 #include "hegadb/catalog/service/CatalogEventHub.h"
 #include "hegadb/catalog/service/CatalogService.h"
+#include "hegadb/catalog/service/SampleTables.h"
 #include "hegadb/transport/CatalogServerTransportFactory.h"
 
 #include <filesystem>
@@ -48,8 +49,9 @@ private:
     {
         using catalog::service::CatalogService;
         if (database.empty())
-            return std::make_unique<CatalogService>(std::move(hub));
-        return std::make_unique<CatalogService>(database, std::move(hub));
+            return std::make_unique<CatalogService>(std::move(hub), catalog::service::sampleTables());
+        return std::make_unique<CatalogService>(
+            database, std::move(hub), catalog::service::sampleTables());
     }
 
     std::shared_ptr<catalog::service::CatalogEventHub> hub_;

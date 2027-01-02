@@ -1,5 +1,6 @@
 #include "hegadb/catalog/TableSchema.h"
 #include "hegadb/catalog/service/CatalogService.h"
+#include "hegadb/catalog/service/SampleTables.h"
 #include "hegadb/types/DataType.h"
 
 #include <cassert>
@@ -18,7 +19,7 @@ using hegadb::types::DataType;
 
 void testInitialCatalogVersion()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     assert(service.getCatalogVersion() == 1);
 
@@ -27,7 +28,7 @@ void testInitialCatalogVersion()
 
 void testUsersTable()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     auto const users = service.getTable("users");
 
@@ -58,7 +59,7 @@ void testUsersTable()
 
 void testOrdersTable()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     auto const orders = service.getTable("orders");
 
@@ -89,7 +90,7 @@ void testOrdersTable()
 
 void testMissingTable()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     auto const table = service.getTable("does_not_exist");
 
@@ -100,7 +101,7 @@ void testMissingTable()
 
 void testCompleteCatalog()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     auto const& snapshot = service.getCatalog();
 
@@ -115,7 +116,7 @@ void testCompleteCatalog()
 
 void testCatalogManagerAccess()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     auto const& manager = service.catalog();
 
@@ -138,7 +139,7 @@ TableSchema makeTestTable()
 
 void testCreateTable()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     auto version = service.createTable(makeTestTable());
 
@@ -158,7 +159,7 @@ void testCreateTable()
 
 void testDuplicateTableCreation()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     service.createTable(makeTestTable());
 
@@ -179,7 +180,7 @@ void testDuplicateTableCreation()
 
 void testDropTable()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     service.createTable(makeTestTable());
 
@@ -198,7 +199,7 @@ void testDropTable()
 
 void testDropMissingTable()
 {
-    CatalogService service;
+    CatalogService service(nullptr, hegadb::catalog::service::sampleTables());
 
     bool threw = false;
 

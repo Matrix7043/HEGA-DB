@@ -172,6 +172,7 @@ hegadb_test_group(catalog
     catalog_subscription_tests
     catalog_pubsub_grpc_tests
     catalog_concurrency_tests
+    catalog_storage_check_tests
 )
 
 hegadb_test_group(protocol
